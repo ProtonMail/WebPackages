@@ -1,5 +1,11 @@
 # @protontech/date-utils
 
+## 0.1.9
+
+### Patch Changes
+
+- 4494c06: `parseDate` now parses short month names that end with a dot (for example "déc." or "Dez."), with or without the dot.
+
 ## 0.1.8
 
 ### Patch Changes

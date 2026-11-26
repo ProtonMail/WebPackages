@@ -71,13 +71,16 @@ export const parseDate = (
     const referenceParts = fmt.formatToParts(referenceInstant);
 
     // Build month name → 1-based month number map for "long"/"short" month options.
+    // Short months can end with a dot ("déc.", "Dez."): it is optional when
+    // typing, so keys and captured values are compared without it.
+    const monthKey = (value: string) => value.toLowerCase().replace(/\.$/, "");
     const monthMap = new Map<string, number>();
     for (let month = 0; month < 12; month++) {
         const part = fmt
             .formatToParts(Date.UTC(2001, month, 1, 12, 0, 0))
             .find((p) => p.type === "month");
         if (part) {
-            monthMap.set(part.value.toLowerCase(), month + 1);
+            monthMap.set(monthKey(part.value), month + 1);
         }
     }
 
@@ -90,7 +93,7 @@ export const parseDate = (
             captured.push(part.type);
         } else if (part.type === "month") {
             // Numeric months (e.g. "01") vs. name months (e.g. "January").
-            pattern += /^\d+$/.test(part.value) ? "(\\d+)" : "([\\p{L}]+)";
+            pattern += /^\d+$/.test(part.value) ? "(\\d+)" : "([\\p{L}]+\\.?)";
             captured.push("month");
         } else if (part.type === "literal") {
             pattern += part.value
@@ -102,7 +105,7 @@ export const parseDate = (
 
     // The following regex should be safe.
     // `pattern` is assembled only from Intl.DateTimeFormat.formatToParts()
-    // output (fixed shapes "(\d+)" / "([\p{L}]+)" plus escaped literals), never
+    // output (fixed shapes "(\d+)" / "([\p{L}]+\.?)" plus escaped literals), never
     // from `locale`/`timeZone` values directly. So it can't contain nested or
     // overlapping quantifiers and isn't susceptible to catastrophic backtracking.
     const match = new RegExp(pattern, "iu").exec(input.trim());
@@ -122,7 +125,7 @@ export const parseDate = (
             year = parseInt(val, 10);
         } else {
             const num = parseInt(val, 10);
-            month = Number.isNaN(num) ? monthMap.get(val.toLowerCase()) : num;
+            month = Number.isNaN(num) ? monthMap.get(monthKey(val)) : num;
         }
     });
 

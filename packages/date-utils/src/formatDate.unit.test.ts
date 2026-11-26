@@ -465,6 +465,40 @@ describe("formatDate", () => {
             expect(parseDate("", "en-US", opts)).toBeUndefined();
         });
 
+        describe("short months", () => {
+            const short: Intl.DateTimeFormatOptions = {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+            };
+
+            it.each([
+                "en-US",
+                "fr-FR",
+                "de-DE",
+                "pt-BR",
+                "ru-RU",
+                "sv-SE",
+                "hu-HU",
+                "es-ES",
+            ])("round-trips with formatDate for %s", (locale) => {
+                for (let month = 0; month < 12; month++) {
+                    const date = new Date(2026, month, 5);
+                    const formatted = formatDate({ date, locale, ...short });
+                    const result = parseDate(formatted, locale, short);
+                    expect(result?.getFullYear()).toBe(2026);
+                    expect(result?.getMonth()).toBe(month);
+                    expect(result?.getDate()).toBe(5);
+                }
+            });
+
+            it("accepts a short month typed without its trailing dot", () => {
+                const result = parseDate("5 déc 2026", "fr-FR", short);
+                expect(result?.getMonth()).toBe(11);
+                expect(result?.getDate()).toBe(5);
+            });
+        });
+
         it("returns undefined for dates that overflow (e.g. February 30)", () => {
             expect(
                 parseDate("February 30, 2026", "en-US", opts),

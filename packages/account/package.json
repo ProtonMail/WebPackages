@@ -1,7 +1,7 @@
 {
     "name": "@protontech/account",
     "version": "5.0.0",
-    "description": "",
+    "description": "Gets a signed-in Proton session for a web app: signs in through account, keeps the session for reloads, and lists the other signed-in accounts",
     "keywords": [],
     "repository": {
         "type": "git",
@@ -12,22 +12,23 @@
     "type": "module",
     "exports": {
         "./client/account-client.ts": "./src/client/account-client.ts",
-        "./session/authorize-client.ts": "./src/session/authorize-client.ts",
-        "./session/session-bootstrap-client.ts": "./src/session/session-bootstrap-client.ts",
+        "./client/session-bootstrap-client.ts": "./src/client/session-bootstrap-client.ts",
+        "./authorize/authorize-client.ts": "./src/authorize/authorize-client.ts",
         "./session/session-persistence.ts": "./src/session/session-persistence.ts",
         "./session/session-db.ts": "./src/session/session-db.ts",
         "./session/session-mem.ts": "./src/session/session-mem.ts",
+        "./session/access-type.ts": "./src/session/access-type.ts",
         "./session/local-id.ts": "./src/session/local-id.ts",
-        "./sessions/access-type.ts": "./src/sessions/access-type.ts",
-        "./sessions/interface.ts": "./src/sessions/interface.ts",
-        "./sessions/sessions-client.ts": "./src/sessions/sessions-client.ts",
-        "./sessions/sessions-storage.ts": "./src/sessions/sessions-storage.ts"
+        "./account-sessions/interface.ts": "./src/account-sessions/interface.ts",
+        "./account-sessions/sessions-client.ts": "./src/account-sessions/sessions-client.ts",
+        "./account-sessions/sessions-storage.ts": "./src/account-sessions/sessions-storage.ts"
     },
     "scripts": {
+        "api-report": "tsc -b && node scripts/api-report.ts",
         "format": "prettier --write .",
         "lint": "oxlint",
         "test": "vitest",
-        "typecheck": "tsc -b"
+        "typecheck": "tsc -b && tsc -p scripts && node scripts/api-report.ts --check"
     },
     "dependencies": {
         "idb": "^8.0.4"

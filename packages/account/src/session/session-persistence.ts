@@ -4,10 +4,21 @@ import { SessionDb, type SessionDbDto } from "./session-db.ts";
 import { SessionMem, type SessionMemDto } from "./session-mem.ts";
 import { generateClientKey, getClientKey } from "./client-key.ts";
 import { decryptBlob, encryptBlob } from "./session-blob-crypto.ts";
-import type { SaveSessionParams } from "./interface.ts";
+import { requestClientKey, revokeChildSession } from "./session-requests.ts";
+import type { SessionAccessTypeMask } from "./access-type.ts";
 
 interface GetClientKeyDto {
     ClientKey: string;
+}
+
+export interface SaveSessionParams {
+    localId: number;
+    uid: string;
+    userId: string;
+    persistent: boolean;
+    trusted: boolean;
+    accessTypeMask: SessionAccessTypeMask;
+    keyPassword: string;
 }
 
 /** A session the app can use */
@@ -102,13 +113,9 @@ export class SessionPersistence {
 
     /** Unlocks the saved session with its client key from the API */
     async #unlockSession(sessionDbDto: SessionDbDto): Promise<SessionDto> {
-        const response = await this.#fetch(
-            new Request("/auth/v4/sessions/local/key", {
-                method: "get",
-                headers: {
-                    "x-pm-uid": sessionDbDto.data.uid,
-                },
-            }),
+        const response = await requestClientKey(
+            this.#fetch,
+            sessionDbDto.data.uid,
             { policy: { service: ServiceType.Interactive } },
         );
         if (response.status === 401) {
@@ -183,12 +190,7 @@ export class SessionPersistence {
 
     /** Logs out the session `uid` only, not its parent or siblings */
     async revokeSession(uid: string) {
-        await this.#fetch(
-            new Request("/core/v4/auth?Child=1", {
-                method: "DELETE",
-                headers: { "x-pm-uid": uid },
-            }),
-        ).catch(() => {});
+        await revokeChildSession(this.#fetch, uid);
     }
 
     /** Makes `sessionDto` the last used session, and keeps it in memory */

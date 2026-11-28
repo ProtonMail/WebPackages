@@ -8,9 +8,10 @@ import {
     SessionError,
     SessionAuthError,
     SessionErrorCode,
+    type SaveSessionParams,
     type SessionDto,
     type SessionPersistence,
-} from "./session-persistence.ts";
+} from "../session/session-persistence.ts";
 import {
     AuthorizeError,
     AuthorizeState,
@@ -18,14 +19,17 @@ import {
     AuthorizeClient,
     type AuthorizeCallbackParameters,
     type PulledFork,
-} from "./authorize-client.ts";
-import { generateForkSecret } from "./fork-secret.ts";
-import type { SessionDbDto } from "./session-db.ts";
-import type { SaveSessionParams } from "./interface.ts";
-import type { SessionsStorage } from "../sessions/sessions-storage.ts";
+} from "../authorize/authorize-client.ts";
+import { generateForkSecret } from "../authorize/fork-secret.ts";
+import type { SessionsStorage } from "../account-sessions/sessions-storage.ts";
+import {
+    captureRejection,
+    makeDbDto,
+    stubSessionStorage,
+} from "../test-helpers.ts";
 
 // The fork secret's crypto has its own tests, here only where it's kept matters
-vi.mock("./fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
+vi.mock("../authorize/fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
 
 // AuthorizeState and the authorize paths stay real, on this sessionStorage
 let storage: Map<string, string>;
@@ -35,32 +39,12 @@ beforeEach(() => {
         forkSecret: "fork-secret",
         forkChallenge: "fork-challenge",
     });
-    storage = new Map();
-    vi.stubGlobal("sessionStorage", {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-    });
+    storage = stubSessionStorage();
 });
 
 afterEach(() => {
     vi.unstubAllGlobals();
 });
-
-function makeDbDto(localId: number): SessionDbDto {
-    return {
-        data: {
-            localId,
-            uid: `uid-${localId}`,
-            persistent: true,
-            trusted: true,
-            accessTypeMask: 0,
-            userId: `user-${localId}`,
-            payload: new Uint8Array([1, 2, 3]),
-        },
-        meta: { persistedAt: 500, usedAt: 1000 },
-    };
-}
 
 function makeSessionDto(localId = 1): SessionDto {
     return {
@@ -147,15 +131,6 @@ function getRedirectState(authorizeUrl: URL) {
         throw new Error("expected a state");
     }
     return { state, authorizeState: AuthorizeState.fromKey(state) };
-}
-
-async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
-    try {
-        await promise;
-    } catch (error) {
-        return error;
-    }
-    throw new Error("Expected promise to reject, but it resolved");
 }
 
 describe("getSessionFromCallback", () => {

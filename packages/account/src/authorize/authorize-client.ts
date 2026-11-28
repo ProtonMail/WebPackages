@@ -2,17 +2,22 @@ import { importKey } from "@protontech/crypto/subtle/aesGcm.ts";
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
 import {
-    AccountAuthorizeType,
-    AccountAuthorizeVersion,
-    type SaveSessionParams,
-} from "./interface.ts";
-import {
     decryptPayload,
     type PayloadResult,
 } from "./authorize-payload-crypto.ts";
 import { serializeUsers } from "./signout-parameters.ts";
 import { generateForkSecret } from "./fork-secret.ts";
-import type { SessionAccessTypeMask } from "../sessions/access-type.ts";
+import type { SessionAccessTypeMask } from "../session/access-type.ts";
+import type { SaveSessionParams } from "../session/session-persistence.ts";
+import { revokeChildSession } from "../session/session-requests.ts";
+
+export const AccountAuthorizeVersion = 2;
+
+export const AccountAuthorizeType = {
+    switch: "1",
+    signup: "2",
+    login: "3",
+};
 
 export const AccountAuthorizeQueryParameters = {
     App: "app",
@@ -34,7 +39,7 @@ export interface AuthorizeParametersOptions {
     app: `proton-${string}`;
     state?: string;
     forkType?: keyof typeof AccountAuthorizeType;
-    reason?: "signout" | "expired" | "not-found" | "corrupted";
+    reason?: "signout" | ResumeIntent["reason"];
     redirectUrl?: string;
     localId?: number;
     email?: string;
@@ -383,6 +388,12 @@ export class AuthorizeError extends Error {
 
 export class AuthorizeUnprocessableError extends AuthorizeError {}
 
+/** A 4xx won't work on a retry: the user goes through account again */
+const getAuthorizeError = (status: number, json: unknown) =>
+    status >= 400 && status < 500
+        ? new AuthorizeUnprocessableError(status, json)
+        : new AuthorizeError(status, json);
+
 /** A fork pulled by {@link AuthorizeClient.pullFork} */
 export interface PulledFork {
     session: SaveSessionParams;
@@ -512,16 +523,7 @@ export class AuthorizeClient {
             getForkResponse.status !== 200 ||
             typeof getForkSelectorDto?.UID !== "string"
         ) {
-            if (getForkResponse.status >= 400 && getForkResponse.status < 500) {
-                throw new AuthorizeUnprocessableError(
-                    getForkResponse.status,
-                    getForkSelectorDto,
-                );
-            }
-            throw new AuthorizeError(
-                getForkResponse.status,
-                getForkSelectorDto,
-            );
+            throw getAuthorizeError(getForkResponse.status, getForkSelectorDto);
         }
 
         let payloadResult: PayloadResult;
@@ -577,29 +579,12 @@ export class AuthorizeClient {
             { policy: { service: ServiceType.Interactive } },
         );
         if (postCookiesResponse.status !== 200) {
-            if (
-                postCookiesResponse.status >= 400 &&
-                postCookiesResponse.status < 500
-            ) {
-                throw new AuthorizeUnprocessableError(
-                    postCookiesResponse.status,
-                    {},
-                );
-            }
-            throw new AuthorizeError(postCookiesResponse.status, {});
+            throw getAuthorizeError(postCookiesResponse.status, {});
         }
     }
 
     /** Logs out the fork's session only, when it isn't needed after all */
     async revokeFork({ session, accessToken }: PulledFork) {
-        await this.#fetch(
-            new Request("/core/v4/auth?Child=1", {
-                method: "DELETE",
-                headers: {
-                    "x-pm-uid": session.uid,
-                    Authorization: `Bearer ${accessToken}`,
-                },
-            }),
-        ).catch(() => {});
+        await revokeChildSession(this.#fetch, session.uid, accessToken);
     }
 }

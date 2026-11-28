@@ -5,6 +5,7 @@ import type {
     LocalSessionsResponseDto,
 } from "./interface.ts";
 import type { SessionDb, SessionDbDto } from "../session/session-db.ts";
+import { requestClientKey } from "../session/session-requests.ts";
 
 export class SessionsClient {
     #fetch: ProtonFetch["fetch"];
@@ -68,13 +69,9 @@ export class SessionsClient {
         missingDbSessions: SessionDbDto[],
     ) {
         for (const missingDbSession of missingDbSessions) {
-            const response = await this.#fetch(
-                new Request("/auth/v4/sessions/local/key", {
-                    method: "get",
-                    headers: {
-                        "x-pm-uid": missingDbSession.data.uid,
-                    },
-                }),
+            const response = await requestClientKey(
+                this.#fetch,
+                missingDbSession.data.uid,
             );
             if (response.status === 401) {
                 await this.#sessionDb.delete(missingDbSession).catch(() => {});

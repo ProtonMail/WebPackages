@@ -15,6 +15,34 @@ module.exports = {
         viaOnly: { dependencyTypesNot: ["type-only"] },
       },
     },
+    // @protontech/account's parts, see packages/account/docs/adr/0002-folders-by-part.md
+    {
+      name: "account-session-imports-no-other-part",
+      comment:
+        "session/ is the base of @protontech/account: it imports nothing from authorize/, account-sessions/ or client/",
+      severity: "error",
+      from: { path: "^packages/account/src/session/" },
+      to: { path: "^packages/account/src/(authorize|account-sessions|client)/" },
+    },
+    {
+      name: "account-parts-import-only-session",
+      comment:
+        "authorize/ and account-sessions/ of @protontech/account import only from session/, never from each other or client/",
+      severity: "error",
+      from: { path: "^packages/account/src/(authorize|account-sessions)/" },
+      to: {
+        path: "^packages/account/src/(authorize|account-sessions|client)/",
+        pathNot: "^packages/account/src/$1/",
+      },
+    },
+    {
+      name: "account-test-helpers-only-in-tests",
+      comment:
+        "packages/account/src/test-helpers.ts is for the unit tests: the package's code must not import it",
+      severity: "error",
+      from: { path: "^packages/account/", pathNot: "\\.test\\.ts$" },
+      to: { path: "^packages/account/src/test-helpers\\.ts$" },
+    },
   ],
   options: {
     doNotFollow: { path: "node_modules" },

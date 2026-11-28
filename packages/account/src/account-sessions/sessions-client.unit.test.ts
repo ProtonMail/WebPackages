@@ -1,42 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { SessionsClient } from "./sessions-client.ts";
-import { SessionDb, type SessionDbDto } from "../session/session-db.ts";
+import { SessionDb } from "../session/session-db.ts";
 import type { LocalSessionResponseDto, StoredSessionDto } from "./interface.ts";
-import { selfAccessTypeMask } from "./access-type.ts";
+import { selfAccessTypeMask } from "../session/access-type.ts";
 import type { SessionsStorage } from "./sessions-storage.ts";
-
-/**
- * Node's global `Request` rejects relative URLs (there is no document base to
- * resolve against). The client builds relative `Request` objects and hands
- * them straight to the injected `fetch`, so a faithful shim backed by the real
- * `Headers` is enough for these unit tests.
- */
-class FakeRequest {
-    url: string;
-    method: string;
-    headers: Headers;
-    constructor(input: string, init: RequestInit = {}) {
-        this.url = input;
-        this.method = init.method ?? "GET";
-        this.headers = new Headers(init.headers ?? {});
-    }
-}
-
-function makeDbDto(localId: number): SessionDbDto {
-    return {
-        data: {
-            localId,
-            uid: `uid-${localId}`,
-            persistent: true,
-            trusted: true,
-            accessTypeMask: 0,
-            userId: `user-${localId}`,
-            payload: new Uint8Array([1, 2, 3]),
-        },
-        meta: { persistedAt: 500, usedAt: 1000 },
-    };
-}
+import { FakeRequest, makeDbDto } from "../test-helpers.ts";
 
 function makeNetworkDto(localId: number): LocalSessionResponseDto {
     return {
@@ -256,30 +225,32 @@ describe("getSessions cleanup of inactive sessions", () => {
     }) {
         const keyUids: string[] = [];
         const waiters: { count: number; resolve: () => void }[] = [];
-        const fetch = vi.fn((request: Request): Promise<Response> => {
-            if (request.url.includes("/key")) {
-                const uid = request.headers.get("x-pm-uid") ?? "";
-                keyUids.push(uid);
-                for (const waiter of waiters) {
-                    if (keyUids.length >= waiter.count) {
-                        waiter.resolve();
+        const fetch = vi.fn(
+            (request: Request, _init?: unknown): Promise<Response> => {
+                if (request.url.includes("/key")) {
+                    const uid = request.headers.get("x-pm-uid") ?? "";
+                    keyUids.push(uid);
+                    for (const waiter of waiters) {
+                        if (keyUids.length >= waiter.count) {
+                            waiter.resolve();
+                        }
                     }
+                    return Promise.resolve(
+                        new Response(null, {
+                            status: opts.keyStatusByUid?.[uid] ?? 200,
+                        }),
+                    );
                 }
                 return Promise.resolve(
-                    new Response(null, {
-                        status: opts.keyStatusByUid?.[uid] ?? 200,
-                    }),
+                    new Response(
+                        JSON.stringify({
+                            Sessions: opts.network.map(makeNetworkDto),
+                        }),
+                        { status: 200 },
+                    ),
                 );
-            }
-            return Promise.resolve(
-                new Response(
-                    JSON.stringify({
-                        Sessions: opts.network.map(makeNetworkDto),
-                    }),
-                    { status: 200 },
-                ),
-            );
-        });
+            },
+        );
         const whenKeyRequests = (count: number) =>
             new Promise<void>((resolve) => {
                 if (keyUids.length >= count) {
@@ -314,6 +285,12 @@ describe("getSessions cleanup of inactive sessions", () => {
         expect(await sessionDb.get(1)).toBeDefined();
         expect(keyUids).toContain("uid-2");
         expect(keyUids).toContain("uid-3");
+        // In the background, so under the default policy
+        const keyRequestCall = fetch.mock.calls.find(([request]) =>
+            request.url.includes("/key"),
+        );
+        expect(keyRequestCall?.[0].method).toBe("get");
+        expect(keyRequestCall?.[1]).toBeUndefined();
     });
 
     it("does not touch DB sessions that are still active on the network", async () => {

@@ -5,16 +5,17 @@ import {
     SessionAuthError,
     SessionErrorCode,
     SessionError,
-} from "./session-persistence.ts";
+} from "../session/session-persistence.ts";
 import {
     type AuthorizeCallbackParameters,
     type AuthorizeClient,
     type PulledFork,
+    type ResumeIntent,
     AuthorizeState,
     AuthorizeUnprocessableError,
     AuthorizeError,
-} from "./authorize-client.ts";
-import type { SessionsStorage } from "../sessions/sessions-storage.ts";
+} from "../authorize/authorize-client.ts";
+import type { SessionsStorage } from "../account-sessions/sessions-storage.ts";
 
 export class SessionBootstrapError extends Error {
     private constructor(message: string, cause: unknown) {
@@ -72,7 +73,7 @@ export interface SessionBootstrapParameters<T> {
     data: T;
 }
 
-const getResumeReason = (code: SessionErrorCode) => {
+const getResumeReason = (code: SessionErrorCode): ResumeIntent["reason"] => {
     if (code === SessionErrorCode.SessionExpired) {
         return "expired";
     } else if (code === SessionErrorCode.SessionNotFound) {

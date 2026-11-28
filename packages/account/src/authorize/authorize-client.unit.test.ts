@@ -1,15 +1,30 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+    describe,
+    it,
+    expect,
+    expectTypeOf,
+    beforeEach,
+    afterEach,
+    vi,
+} from "vitest";
 import { ServiceType } from "@protontech/fetch/policy.ts";
 import {
     AuthorizeCallbackParameters,
     AuthorizeClient,
+    AuthorizeError,
     AuthorizeParameters,
+    type AuthorizeParametersOptions,
     AuthorizeState,
     AuthorizeUnprocessableError,
     type AuthorizeIntent,
     type PulledFork,
 } from "./authorize-client.ts";
 import { generateForkSecret } from "./fork-secret.ts";
+import {
+    captureRejection,
+    FakeRequest,
+    stubSessionStorage,
+} from "../test-helpers.ts";
 
 // The fork secret's crypto has its own tests, here only where it's kept matters
 vi.mock("./fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
@@ -21,22 +36,6 @@ vi.mock("./authorize-payload-crypto.ts", () => ({
     ),
 }));
 
-/**
- * Node's global `Request` rejects relative URLs. AuthorizeClient builds
- * relative `Request`s and passes them straight to the injected `fetch`, so a
- * faithful shim backed by the real `Headers` is enough here.
- */
-class FakeRequest {
-    url: string;
-    method: string;
-    headers: Headers;
-    constructor(input: string, init: RequestInit = {}) {
-        this.url = input;
-        this.method = init.method ?? "GET";
-        this.headers = new Headers(init.headers ?? {});
-    }
-}
-
 let storage: Map<string, string>;
 
 beforeEach(() => {
@@ -44,12 +43,7 @@ beforeEach(() => {
         forkSecret: "fork-secret",
         forkChallenge: "fork-challenge",
     });
-    storage = new Map();
-    vi.stubGlobal("sessionStorage", {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-    });
+    storage = stubSessionStorage();
     vi.stubGlobal("Request", FakeRequest);
 });
 
@@ -130,6 +124,12 @@ describe("AuthorizeState", () => {
 });
 
 describe("AuthorizeParameters", () => {
+    it("takes the reasons account knows", () => {
+        expectTypeOf<AuthorizeParametersOptions["reason"]>().toEqualTypeOf<
+            "signout" | "expired" | "not-found" | "corrupted" | undefined
+        >();
+    });
+
     it("sends the fork challenge to account", () => {
         const searchParams = new URLSearchParams(
             new AuthorizeParameters({
@@ -377,6 +377,71 @@ describe("AuthorizeClient.pullFork access type", () => {
             refreshToken: "refresh-token",
         });
     });
+});
+
+describe("AuthorizeClient failed requests", () => {
+    const respond = (status: number, body?: unknown) =>
+        makeAuthorizeClient(() =>
+            Promise.resolve(
+                new Response(body === undefined ? null : JSON.stringify(body), {
+                    status,
+                }),
+            ),
+        );
+
+    it.each([
+        [422, { Code: 2501 }, AuthorizeUnprocessableError],
+        [500, { Code: 500 }, AuthorizeError],
+        // Without the fork's UID
+        [200, {}, AuthorizeError],
+    ])(
+        "pullFork rejects a %i response with %o as %o",
+        async (status, body, ErrorClass) => {
+            const error = await captureRejection(
+                respond(status, body).pullFork(
+                    new AuthorizeCallbackParameters({
+                        state: "state-key",
+                        selector: "selector",
+                        key: new Uint8Array(32),
+                        persistent: false,
+                        trusted: false,
+                        payloadVersion: 3,
+                        payloadType: "default",
+                    }),
+                ),
+            );
+
+            expect((error as Error).constructor).toBe(ErrorClass);
+            expect(error).toMatchObject({ status, json: body });
+        },
+    );
+
+    it.each([
+        [422, AuthorizeUnprocessableError],
+        [500, AuthorizeError],
+    ])(
+        "setForkCookies rejects a %i response as %o",
+        async (status, ErrorClass) => {
+            const error = await captureRejection(
+                respond(status).setForkCookies({
+                    session: {
+                        localId: 3,
+                        uid: "uid",
+                        userId: "user-id",
+                        persistent: true,
+                        trusted: false,
+                        accessTypeMask: 0,
+                        keyPassword: "key-password",
+                    },
+                    accessToken: "access-token",
+                    refreshToken: "refresh-token",
+                }),
+            );
+
+            expect((error as Error).constructor).toBe(ErrorClass);
+            expect(error).toMatchObject({ status, json: {} });
+        },
+    );
 });
 
 describe("AuthorizeClient fork session", () => {

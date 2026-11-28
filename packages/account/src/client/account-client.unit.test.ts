@@ -1,26 +1,24 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+    describe,
+    it,
+    expect,
+    expectTypeOf,
+    beforeEach,
+    afterEach,
+    vi,
+} from "vitest";
 import "fake-indexeddb/auto";
+import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { AccountClient } from "./account-client.ts";
-import { AuthorizeState } from "../session/authorize-client.ts";
+import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
-import { serializeUsers } from "../session/signout-parameters.ts";
-import { generateForkSecret } from "../session/fork-secret.ts";
+import { serializeUsers } from "../authorize/signout-parameters.ts";
+import { generateForkSecret } from "../authorize/fork-secret.ts";
+import { FakeRequest, makeDbDto, stubSessionStorage } from "../test-helpers.ts";
 
 // The fork secret's crypto has its own tests
-vi.mock("../session/fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
-
-/** Node's global `Request` rejects the relative URLs the API is called with */
-class FakeRequest {
-    url: string;
-    method: string;
-    headers: Headers;
-    constructor(input: string, init: RequestInit = {}) {
-        this.url = input;
-        this.method = init.method ?? "GET";
-        this.headers = new Headers(init.headers ?? {});
-    }
-}
+vi.mock("../authorize/fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
 
 let storage: Map<string, string>;
 
@@ -31,12 +29,7 @@ beforeEach(() => {
         forkSecret: "fork-secret",
         forkChallenge: "fork-challenge",
     });
-    storage = new Map();
-    vi.stubGlobal("sessionStorage", {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value),
-        removeItem: (key: string) => storage.delete(key),
-    });
+    storage = stubSessionStorage();
 });
 
 afterEach(() => {
@@ -59,21 +52,25 @@ const makeAccountClient = () => {
 };
 
 const saveSession = (localId: number) =>
-    new SessionDb().save({
-        data: {
-            localId,
-            uid: `uid-${localId}`,
-            persistent: true,
-            trusted: true,
-            accessTypeMask: 0,
-            userId: `user-${localId}`,
-            payload: new Uint8Array([1, 2, 3]),
-        },
-        meta: { persistedAt: 500, usedAt: 1000 },
-    });
+    new SessionDb().save(makeDbDto(localId));
 
 const getUsers = (url: URL) =>
     new URLSearchParams(url.hash.slice(1)).get("sessions");
+
+describe("AccountClient options", () => {
+    it("are what the README passes", () => {
+        expectTypeOf<
+            ConstructorParameters<typeof AccountClient>[0]
+        >().branded.toEqualTypeOf<{
+            fetch: ProtonFetch["fetch"];
+            cookieStorage: CookieStorage;
+            url: URL;
+            app: `proton-${string}`;
+            accountUrl: URL;
+            redirectUrl?: URL;
+        }>();
+    });
+});
 
 describe("AccountClient.authorize", () => {
     it("requests a fork for the app, bound to a fork secret kept with the data", async () => {

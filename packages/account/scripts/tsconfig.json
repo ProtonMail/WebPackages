@@ -1,0 +1,4 @@
+{
+    "extends": "@protontech/typescript-config/node.json",
+    "include": ["*.ts"]
+}

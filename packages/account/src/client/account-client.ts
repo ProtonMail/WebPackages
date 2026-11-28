@@ -1,21 +1,21 @@
-import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
-import { SessionsClient } from "../sessions/sessions-client.ts";
+import { SessionsClient } from "../account-sessions/sessions-client.ts";
 import { SessionPersistence } from "../session/session-persistence.ts";
 import {
     AuthorizeClient,
+    type AuthorizeClientOptions,
     type AuthorizeIntent,
-} from "../session/authorize-client.ts";
+} from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
-import { SessionsStorage } from "../sessions/sessions-storage.ts";
+import { SessionsStorage } from "../account-sessions/sessions-storage.ts";
 import { SessionMem } from "../session/session-mem.ts";
 import {
     SessionBootstrapClient,
     type SessionBootstrapParameters,
     type SessionBootstrapResult,
-} from "../session/session-bootstrap-client.ts";
+} from "./session-bootstrap-client.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { getRootDomain } from "@protontech/web-utils/url.ts";
-import type { LocalSessionResponseDto } from "../sessions/interface.ts";
+import type { LocalSessionResponseDto } from "../account-sessions/interface.ts";
 
 export type SignOutOptions =
     /** The user signs out: the session is revoked, then signed out at account */
@@ -30,11 +30,8 @@ export class AccountClient {
     #sessionsClient: SessionsClient;
     #sessionBootstrapClient: SessionBootstrapClient;
     #authorizeClient: AuthorizeClient;
-
-    #fetch: ProtonFetch["fetch"];
     #sessionPersistence: SessionPersistence;
     #sessionDb: SessionDb;
-    #sessionMem: SessionMem;
 
     constructor({
         fetch,
@@ -43,30 +40,20 @@ export class AccountClient {
         app,
         accountUrl,
         redirectUrl,
-    }: {
-        fetch: ProtonFetch["fetch"];
+    }: AuthorizeClientOptions & {
         cookieStorage: CookieStorage;
         url: URL;
-        /** The app account forks sessions to */
-        app: `proton-${string}`;
-        /** Where account is, e.g. `https://account.proton.me` */
-        accountUrl: URL;
-        /** Where account sends the user back with the fork, if not the default */
-        redirectUrl?: URL;
     }) {
-        this.#fetch = fetch;
-
         this.#sessionDb = new SessionDb();
-        this.#sessionMem = new SessionMem();
 
         this.#sessionPersistence = new SessionPersistence({
-            fetch: this.#fetch,
+            fetch,
             sessionDb: this.#sessionDb,
-            sessionMem: this.#sessionMem,
+            sessionMem: new SessionMem(),
         });
 
         this.#authorizeClient = new AuthorizeClient({
-            fetch: this.#fetch,
+            fetch,
             app,
             accountUrl,
             redirectUrl,

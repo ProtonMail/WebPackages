@@ -101,6 +101,8 @@ if (result.type === "unauthorized") {
 
 `result.session.keyPassword` unlocks the user's keys, if the app needs them.
 
+`getSession` rejects when it can't get an answer: with a `SessionBootstrapError` when the API answers with an error, e.g. a 503, and with the error itself otherwise, e.g. fetch's `TypeError` when the user is offline. Neither means the user is signed out, so show an error the user can retry from instead of sending them to account.
+
 If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `getSession` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
 
 Pass `email`, e.g. from `?email=`, to get the account with that address. Without a local ID, `getSession` then sends the user to account, which picks the signed-in account with that address, rather than resuming the last used session, which may be another account. With a local ID, `email` only reaches account when no session can be resumed.

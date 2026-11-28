@@ -7,10 +7,11 @@ import {
     SessionAuthError,
     SessionErrorCode,
 } from "./session-persistence.ts";
-import { SessionDb, type SessionDbDto } from "./session-db.ts";
+import { SessionDb } from "./session-db.ts";
 import { SessionMem } from "./session-mem.ts";
 import { generateClientKey, getClientKey } from "./client-key.ts";
 import { encryptBlob, decryptBlob } from "./session-blob-crypto.ts";
+import { captureRejection, FakeRequest, makeDbDto } from "../test-helpers.ts";
 
 // The crypto helpers have their own concerns; SessionPersistence is only
 // responsible for orchestration and error handling, so stub them out.
@@ -22,39 +23,6 @@ vi.mock("./session-blob-crypto.ts", () => ({
     encryptBlob: vi.fn(),
     decryptBlob: vi.fn(),
 }));
-
-/**
- * Node's global `Request` rejects relative URLs. SessionPersistence builds
- * relative `Request`s and passes them straight to the injected `fetch`, so a
- * faithful shim backed by the real `Headers` is enough here.
- */
-class FakeRequest {
-    url: string;
-    method: string;
-    headers: Headers;
-    body: BodyInit | null | undefined;
-    constructor(input: string, init: RequestInit = {}) {
-        this.url = input;
-        this.method = init.method ?? "GET";
-        this.headers = new Headers(init.headers ?? {});
-        this.body = init.body;
-    }
-}
-
-function makeDbDto(localId: number): SessionDbDto {
-    return {
-        data: {
-            localId,
-            uid: `uid-${localId}`,
-            persistent: true,
-            trusted: true,
-            accessTypeMask: 0,
-            userId: `user-${localId}`,
-            payload: new Uint8Array([1, 2, 3]),
-        },
-        meta: { persistedAt: 500, usedAt: 1000 },
-    };
-}
 
 /** In-memory replacement for the secure session storage backing SessionMem. */
 function makeMemStore() {
@@ -80,20 +48,6 @@ function jsonResponse(status: number, body?: unknown): Promise<Response> {
             status,
         }),
     );
-}
-
-/**
- * Captures the rejection of a promise. Needed because `SessionAuthError`
- * inherits `SessionError`'s constructor and so reports `name === "SessionError"`
- * — only `instanceof` distinguishes the two.
- */
-async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
-    try {
-        await promise;
-    } catch (error) {
-        return error;
-    }
-    throw new Error("Expected promise to reject, but it resolved");
 }
 
 function setup(fetchImpl?: (request: Request) => Promise<Response>) {
@@ -260,10 +214,7 @@ describe("getPreferredLocalIds", () => {
     const setupSessions = async () => {
         const result = setup();
         const save = (localId: number, usedAt: number) =>
-            result.sessionDb.save({
-                ...makeDbDto(localId),
-                meta: { persistedAt: 500, usedAt },
-            });
+            result.sessionDb.save(makeDbDto(localId, usedAt));
         await save(1, 2000);
         await save(2, 3000);
         await save(3, 1000);
@@ -303,6 +254,9 @@ describe("revokeSession", () => {
         expect(request?.method).toBe("DELETE");
         expect(request?.url).toBe("/core/v4/auth?Child=1");
         expect(request?.headers.get("x-pm-uid")).toBe("uid-1");
+        // With the session's cookies, under the default policy
+        expect(request?.headers.has("authorization")).toBe(false);
+        expect(fetch.mock.calls[0]?.[1]).toBeUndefined();
     });
 });
 

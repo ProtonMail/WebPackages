@@ -22,6 +22,7 @@ import { SessionDb } from "../session/session-db.ts";
 import { LegacySessionStore } from "../legacy/legacy-session-store.ts";
 import { SessionErrorCode } from "../session/session-persistence.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
+import { SessionSource } from "../session/session-source.ts";
 import {
     captureRejection,
     FakeRequest,
@@ -821,5 +822,206 @@ describe("AccountClient.session.updateKeyPassword", () => {
         });
         newTab();
         expect(await getSession(makeApiClient(api.fetch), u4)).toEqual(other);
+    });
+});
+
+describe("AccountClient.session.save and findSaved", () => {
+    /** A member's session, as the app gets it by signing in as them */
+    const member = {
+        localId: 7,
+        uid: "member-uid",
+        userId: "member-id",
+        persistent: true,
+        trusted: false,
+        accessTypeMask: 0,
+        source: 0,
+        keyPassword: "member-key-password",
+    } as const;
+    const u7 = new URL("https://calendar.proton.me/u/7/");
+
+    beforeEach(() => {
+        newTab();
+    });
+
+    /** This tab signed in at local id 4 from a fork, then saved the member's session */
+    const saveMember = async (api = makeApi()) => {
+        const accountClient = makeApiClient(api.fetch);
+        const own = await getSession(
+            accountClient,
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "key-password",
+            }),
+        );
+        // Later than this tab's session was last used
+        await new Promise((resolve) => {
+            setTimeout(resolve, 5);
+        });
+        const saved = await accountClient.session.save(member);
+        return { api, accountClient, own, saved };
+    };
+
+    it("saves a session the app got itself, which session.get returns at its local id", async () => {
+        const { api, saved } = await saveMember();
+
+        expect(saved).toEqual({ ...member, clientKey: saved.clientKey });
+        newTab();
+        const result = await makeApiClient(api.fetch).session.get({
+            url: u7,
+            localId: 7,
+        });
+        expect(result).toMatchObject({ type: "authenticated", session: saved });
+    });
+
+    const root = new URL("https://calendar.proton.me/");
+
+    it("doesn't make the saved session this tab's", async () => {
+        const { accountClient, own } = await saveMember();
+
+        // Without a local id: this tab's session first
+        expect(await accountClient.session.get({ url: root })).toMatchObject({
+            type: "authenticated",
+            session: own,
+        });
+    });
+
+    it("doesn't make the saved session the last used one", async () => {
+        const { api, own } = await saveMember();
+        newTab();
+
+        // Without a local id in a new tab: the last used session first
+        expect(
+            await makeApiClient(api.fetch).session.get({ url: root }),
+        ).toMatchObject({ type: "authenticated", session: own });
+    });
+
+    it("finds the user's saved session the API still accepts, without making it this tab's", async () => {
+        const { accountClient, own, saved } = await saveMember();
+
+        expect(
+            await accountClient.session.findSaved({
+                userId: "member-id",
+                accessTypeMask: 0,
+                sources: [SessionSource.Proton, SessionSource.Saml],
+            }),
+        ).toEqual(saved);
+        expect(await getSession(accountClient, u4)).toEqual(own);
+    });
+
+    it.each<
+        [string, Partial<Parameters<AccountClient["session"]["findSaved"]>[0]>]
+    >([
+        ["another access type", { accessTypeMask: 1 }],
+        ["another source", { sources: [SessionSource.Oauth] }],
+        ["another user", { userId: "other-id" }],
+    ])("finds no saved session with %s", async (_, filter) => {
+        const { accountClient } = await saveMember();
+
+        expect(
+            await accountClient.session.findSaved({
+                userId: "member-id",
+                accessTypeMask: 0,
+                ...filter,
+            }),
+        ).toBeUndefined();
+    });
+
+    it("finds no saved session the API refuses, and forgets it", async () => {
+        const api = makeApi();
+        await saveMember(api);
+        const { fetch } = api;
+        const refusing = vi.fn((request: Request) =>
+            request.headers.get("x-pm-uid") === "member-uid"
+                ? Promise.resolve(new Response(null, { status: 401 }))
+                : fetch(request),
+        );
+        newTab();
+        const refused = makeApiClient(refusing);
+
+        expect(
+            await refused.session.findSaved({
+                userId: "member-id",
+                accessTypeMask: 0,
+            }),
+        ).toBeUndefined();
+        expect(
+            await makeApiClient(fetch).session.get({ url: u7, localId: 7 }),
+        ).toMatchObject({ type: "unauthorized" });
+    });
+});
+
+describe("AccountClient.session.unlock", () => {
+    beforeEach(() => {
+        newTab();
+    });
+
+    it("unlocks a saved session with the API, without making it this tab's", async () => {
+        const api = makeApi();
+        const accountClient = makeApiClient(api.fetch);
+        const own = await getSession(
+            accountClient,
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "key-password",
+            }),
+        );
+        const member = await accountClient.session.save({
+            localId: 7,
+            uid: "member-uid",
+            userId: "member-id",
+            persistent: true,
+            trusted: false,
+            accessTypeMask: 0,
+            source: 0,
+            keyPassword: "member-key-password",
+        });
+
+        expect(await accountClient.session.unlock(7)).toEqual(member);
+        // This tab\'s session first, without a local id
+        expect(
+            await accountClient.session.get({
+                url: new URL("https://calendar.proton.me/"),
+            }),
+        ).toMatchObject({ type: "authenticated", session: own });
+    });
+
+    it.each([
+        [
+            "none is saved there",
+            () => Promise.resolve(Response.json({})),
+            SessionErrorCode.SessionNotFound,
+            5,
+        ],
+        [
+            "the API refuses it",
+            () => Promise.resolve(new Response(null, { status: 401 })),
+            SessionErrorCode.SessionExpired,
+            4,
+        ],
+        [
+            "the API doesn't answer",
+            () => Promise.reject(new TypeError("Failed to fetch")),
+            SessionErrorCode.Network,
+            4,
+        ],
+    ])("rejects when %s", async (_, fetchKey, code, localId) => {
+        const api = makeApi();
+        await getSession(
+            makeApiClient(api.fetch),
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "key-password",
+            }),
+        );
+        newTab();
+        const accountClient = makeApiClient((request) =>
+            request.url.includes("/sessions/local/key")
+                ? fetchKey()
+                : api.fetch(request),
+        );
+
+        expect(
+            await captureRejection(accountClient.session.unlock(localId)),
+        ).toMatchObject({ code, localId });
     });
 });

@@ -63,18 +63,19 @@ Without a local id it falls back the same way. With `email` and no local id it g
 - **`AccountClient` only builds its groups**, `session`, `accounts` and `authorize`, each a class (`SessionClient`, `AccountSessionsClient`, `AuthorizeUrlClient`) with short verbs, e.g. `session.get`.
 - **One verb per meaning:**
 
-    | Verb                | Meaning                                   |
-    | ------------------- | ----------------------------------------- |
-    | `get`               | Read, no side effects                     |
-    | `list`              | Get a collection                          |
-    | `create`            | Make something new, with side effects     |
-    | `restore`           | Load a saved session                      |
-    | `enable`, `disable` | Turn on or off something the user chose   |
-    | `check`             | Ask the API whether a session still works |
-    | `revoke`            | End a session on the API                  |
-    | `remove`            | Drop something locally                    |
-    | `parse`             | Read a string or URL                      |
-    | `handle`            | Act on account's redirect back            |
+    | Verb                | Meaning                                           |
+    | ------------------- | ------------------------------------------------- |
+    | `get`               | Read, no side effects                             |
+    | `list`              | Get a collection                                  |
+    | `create`            | Make something new, with side effects             |
+    | `restore`           | Load a saved session                              |
+    | `unlock`            | Decrypt a saved session with the API's client key |
+    | `enable`, `disable` | Turn on or off something the user chose           |
+    | `check`             | Ask the API whether a session still works         |
+    | `revoke`            | End a session on the API                          |
+    | `remove`            | Drop something locally                            |
+    | `parse`             | Read a string or URL                              |
+    | `handle`            | Act on account's redirect back                    |
 
     No `use…` methods, which read as React hooks. `Dto` only for wire and storage formats. Option, result and error types are named after their method, e.g. `GetSessionOptions`. A class's file is named after the class. Proton's own words stay: fork, pull, local id, client key.
 

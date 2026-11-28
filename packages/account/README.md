@@ -119,6 +119,10 @@ When the user changes their password, their keys get a new key password. `accoun
 
 `accountClient.session.onRemoved(({ localId, userId }) => …)` is called when a user's session leaves the app: signed out, refused by the API, or replaced at its local id by another user's session. Use it e.g. to delete the user's search index. It runs in the tab that removed the session, which waits for it, and it returns a function that stops it.
 
+## Sessions the app gets itself
+
+Some apps also get sessions without account, e.g. by signing in as a member of the user's organization. `accountClient.session.save(params)` saves one under its local id, where `session.get` returns it, e.g. in a new tab. It doesn't become this tab's session. Before getting one, `accountClient.session.findSaved({ userId, accessTypeMask, sources })` returns the user's saved session that the API still accepts, if there is one. `accountClient.session.unlock(localId)` unlocks a saved session with the API, e.g. to produce a fork of the account the user picks, also without making it this tab's.
+
 ## Switch or add an account
 
 ```ts

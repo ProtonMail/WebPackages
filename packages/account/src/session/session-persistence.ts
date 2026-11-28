@@ -169,16 +169,27 @@ export class SessionPersistence {
     }
 
     /**
+     * Unlocks the session saved under `localId` with the API, without making
+     * it the one in use. Throws SessionNotFound without one, and like
+     * `restoreSession` when the API refuses it, or doesn't answer.
+     */
+    async unlockSession(localId: number): Promise<Session> {
+        const sessionDbDto = await this.#sessionDb.get(localId);
+        if (!sessionDbDto) {
+            throw new SessionAuthError({
+                code: SessionErrorCode.SessionNotFound,
+                localId,
+            });
+        }
+        return this.#unlockSession(sessionDbDto);
+    }
+
+    /**
      * The session saved under `localId`, if the API still accepts it. Asks the
      * API even when the session is in memory, which it may have revoked.
      */
-    async checkSession(localId: number): Promise<Session | undefined> {
-        try {
-            const sessionDbDto = await this.#sessionDb.get(localId);
-            return sessionDbDto && (await this.#unlockSession(sessionDbDto));
-        } catch {
-            return undefined;
-        }
+    checkSession(localId: number): Promise<Session | undefined> {
+        return this.unlockSession(localId).catch(() => undefined);
     }
 
     /**
@@ -233,6 +244,16 @@ export class SessionPersistence {
      * revokes the session saved there before, if it's another one
      */
     async saveSession(data: SaveSessionParams): Promise<Session> {
+        const sessionDto = await this.storeSession(data);
+        await this.setActiveSession(sessionDto);
+        return sessionDto;
+    }
+
+    /**
+     * Saves the session under its local id, without making it the one in use,
+     * and revokes the session saved there before, if it's another one
+     */
+    async storeSession(data: SaveSessionParams): Promise<Session> {
         const { serializedData, key } = await generateClientKey();
 
         let response: Response;
@@ -288,11 +309,11 @@ export class SessionPersistence {
             },
             meta: {
                 persistedAt: now,
-                usedAt: now,
+                // Not used yet: saveSession then makes it the one in use
+                usedAt: 0,
             },
         };
         await this.#sessionDb.save(sessionDbDto);
-        await this.setActiveSession(sessionDto);
         // Only now, so that it's still there if the new one can't be saved.
         // Even if it wasn't checked, e.g. offline: this app forgets it now.
         if (replaced && replaced.data.uid !== data.uid) {

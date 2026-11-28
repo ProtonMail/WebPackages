@@ -5,9 +5,12 @@ import type {
 } from "../authorize/authorize-client.ts";
 import type { SessionStore } from "../session/session-store.ts";
 import type {
+    SaveSessionParams,
     Session,
     SessionPersistence,
 } from "../session/session-persistence.ts";
+import type { SessionAccessTypeMask } from "../session/access-type.ts";
+import type { SessionSource } from "../session/session-source.ts";
 import type {
     GetSessionOptions,
     GetSessionResult,
@@ -105,6 +108,60 @@ export class SessionClient {
                     : [{ localId: options.localId, userId }],
             clearDeviceRecovery: options.clearDeviceRecovery,
         });
+    }
+
+    /**
+     * Saves a session the app got itself rather than from account, e.g. by
+     * signing in as a member of the user's organization, under its local id,
+     * where `session.get` returns it, e.g. in another tab. It doesn't become
+     * this tab's session. A session saved there before is revoked if it's
+     * another one.
+     */
+    save(params: SaveSessionParams): Promise<Session> {
+        return this.#sessionPersistence.storeSession(params);
+    }
+
+    /**
+     * Unlocks the session saved here under `localId` with the API, without
+     * making it this tab's session: e.g. to produce a fork of an account the
+     * user picks. Rejects with `SessionAuthError` when there's none, or the
+     * API refuses it, which forgets it, and with `SessionError` (Network)
+     * when the API doesn't answer.
+     */
+    unlock(localId: number): Promise<Session> {
+        return this.#sessionPersistence.unlockSession(localId);
+    }
+
+    /**
+     * The session saved here for the user `userId`, with `accessTypeMask`
+     * and one of `sources` if given, that the API still accepts, the last
+     * used first: e.g. to use it rather than sign the user in again. It
+     * doesn't become this tab's session.
+     */
+    async findSaved({
+        userId,
+        accessTypeMask,
+        sources,
+    }: {
+        userId: string;
+        accessTypeMask: SessionAccessTypeMask;
+        sources?: SessionSource[];
+    }): Promise<Session | undefined> {
+        const saved = (await this.#sessionDb.getAllByLastUse()).filter(
+            ({ data }) =>
+                data.userId === userId &&
+                data.accessTypeMask === accessTypeMask &&
+                (sources === undefined || sources.includes(data.source)),
+        );
+        for (const { data } of saved) {
+            const session = await this.#sessionPersistence.checkSession(
+                data.localId,
+            );
+            if (session) {
+                return session;
+            }
+        }
+        return undefined;
     }
 
     /**

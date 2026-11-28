@@ -465,6 +465,12 @@ export declare class SessionPersistence {
         tabSessionCache?: TabSessionCache;
     });
     /**
+     * Unlocks the session saved under `localId` with the API, without making
+     * it the one in use. Throws SessionNotFound without one, and like
+     * `restoreSession` when the API refuses it, or doesn't answer.
+     */
+    unlockSession(localId: number): Promise<Session>;
+    /**
      * The session saved under `localId`, if the API still accepts it. Asks the
      * API even when the session is in memory, which it may have revoked.
      */
@@ -490,6 +496,11 @@ export declare class SessionPersistence {
      * revokes the session saved there before, if it's another one
      */
     saveSession(data: SaveSessionParams): Promise<Session>;
+    /**
+     * Saves the session under its local id, without making it the one in use,
+     * and revokes the session saved there before, if it's another one
+     */
+    storeSession(data: SaveSessionParams): Promise<Session>;
     /**
      * The session saved under `localId`: from this tab's memory, otherwise
      * unlocked with the API, which drops it if the API no longer accepts it
@@ -763,9 +774,12 @@ import type { AccountSessionsClient } from "../account-sessions/account-sessions
 import type { AuthorizeClient } from "../authorize/authorize-client.ts";
 import type { SessionStore } from "../session/session-store.ts";
 import type {
+    SaveSessionParams,
     Session,
     SessionPersistence,
 } from "../session/session-persistence.ts";
+import type { SessionAccessTypeMask } from "../session/access-type.ts";
+import type { SessionSource } from "../session/session-source.ts";
 import type {
     GetSessionOptions,
     GetSessionResult,
@@ -823,6 +837,37 @@ export declare class SessionClient {
      * next: navigate to it in this tab.
      */
     signOut<T = null>(options: SignOutOptions<T>): Promise<URL>;
+    /**
+     * Saves a session the app got itself rather than from account, e.g. by
+     * signing in as a member of the user's organization, under its local id,
+     * where `session.get` returns it, e.g. in another tab. It doesn't become
+     * this tab's session. A session saved there before is revoked if it's
+     * another one.
+     */
+    save(params: SaveSessionParams): Promise<Session>;
+    /**
+     * Unlocks the session saved here under `localId` with the API, without
+     * making it this tab's session: e.g. to produce a fork of an account the
+     * user picks. Rejects with `SessionAuthError` when there's none, or the
+     * API refuses it, which forgets it, and with `SessionError` (Network)
+     * when the API doesn't answer.
+     */
+    unlock(localId: number): Promise<Session>;
+    /**
+     * The session saved here for the user `userId`, with `accessTypeMask`
+     * and one of `sources` if given, that the API still accepts, the last
+     * used first: e.g. to use it rather than sign the user in again. It
+     * doesn't become this tab's session.
+     */
+    findSaved({
+        userId,
+        accessTypeMask,
+        sources,
+    }: {
+        userId: string;
+        accessTypeMask: SessionAccessTypeMask;
+        sources?: SessionSource[];
+    }): Promise<Session | undefined>;
     /**
      * Saves the session with the user's new key password, e.g. once they
      * changed their password, so that it unlocks their keys again, in this

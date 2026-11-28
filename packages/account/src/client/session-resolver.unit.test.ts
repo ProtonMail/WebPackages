@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
-    SessionBootstrapClient,
+    SessionResolver,
     GetSessionError,
     type GetSessionResult,
     type GetSessionOptions,
-} from "./session-bootstrap-client.ts";
+} from "./session-resolver.ts";
 import {
     SessionError,
     SessionAuthError,
@@ -117,16 +117,16 @@ function makeClient() {
         ),
         extendLifetime: vi.fn<AccountSessionsCookie["extendLifetime"]>(),
     };
-    const bootstrapClient = new SessionBootstrapClient({
+    const resolver = new SessionResolver({
         authorizeClient: authorizeClient as unknown as AuthorizeClient,
         sessionPersistence: sessionPersistence as unknown as SessionPersistence,
         accountSessionsCookie:
             accountSessionsCookie as unknown as AccountSessionsCookie,
     });
-    // getSession is the only way in: these take its two paths
+    // resolve is the only way in: these take its two paths
     const client = {
-        getSession: <T>(parameters: GetSessionOptions<T>) =>
-            bootstrapClient.getSession(parameters),
+        resolve: <T>(parameters: GetSessionOptions<T>) =>
+            resolver.resolve(parameters),
         /** On account's callback, with a fork */
         handleCallback: ({
             authorizeCallbackParameters,
@@ -138,7 +138,7 @@ function makeClient() {
             authorizeClient.parseCallbackUrl.mockReturnValue(
                 authorizeCallbackParameters,
             );
-            return bootstrapClient.getSession({
+            return resolver.resolve({
                 url: new URL("https://app.example/login"),
                 localId,
             });
@@ -149,7 +149,7 @@ function makeClient() {
             email?: string;
             data?: T;
         }) =>
-            bootstrapClient.getSession({
+            resolver.resolve({
                 url: new URL("https://app.example/"),
                 ...parameters,
             }),
@@ -959,7 +959,7 @@ describe("restoreOrAuthorize", () => {
     });
 });
 
-describe("getSession", () => {
+describe("resolve", () => {
     it("routes to the callback flow when the URL has callback params", async () => {
         const {
             client,
@@ -973,7 +973,7 @@ describe("getSession", () => {
         authorizeClient.pullFork.mockResolvedValue(makeFork());
         sessionPersistence.saveSession.mockResolvedValue(makeSessionDto());
 
-        const result = await client.getSession({
+        const result = await client.resolve({
             url: new URL("https://app.example/login"),
             data: null,
         });
@@ -1010,8 +1010,8 @@ describe("getSession", () => {
             const { client, authorizeClient, pull } = setupPendingPull();
 
             // E.g. a React effect, run twice under StrictMode
-            const first = client.getSession({ url: callbackUrl, data: null });
-            const second = client.getSession({ url: callbackUrl, data: null });
+            const first = client.resolve({ url: callbackUrl, data: null });
+            const second = client.resolve({ url: callbackUrl, data: null });
             pull();
             const results = await Promise.all([first, second]);
 
@@ -1023,10 +1023,10 @@ describe("getSession", () => {
         it("makes a new call once the first is done", async () => {
             const { client, authorizeClient, pull } = setupPendingPull();
 
-            const first = client.getSession({ url: callbackUrl, data: null });
+            const first = client.resolve({ url: callbackUrl, data: null });
             pull();
             await first;
-            const second = client.getSession({ url: callbackUrl, data: null });
+            const second = client.resolve({ url: callbackUrl, data: null });
             pull();
             await second;
 
@@ -1041,11 +1041,11 @@ describe("getSession", () => {
             authorizeClient.pullFork.mockRejectedValue(new Error("unexpected"));
 
             const results = await Promise.allSettled([
-                client.getSession({ url: callbackUrl, data: null }),
-                client.getSession({ url: callbackUrl, data: null }),
+                client.resolve({ url: callbackUrl, data: null }),
+                client.resolve({ url: callbackUrl, data: null }),
             ]);
             await client
-                .getSession({ url: callbackUrl, data: null })
+                .resolve({ url: callbackUrl, data: null })
                 .catch(() => {});
 
             expect(results.map(({ status }) => status)).toEqual([
@@ -1063,8 +1063,8 @@ describe("getSession", () => {
             const url = new URL("https://app.example/");
 
             const results = await Promise.all([
-                client.getSession({ url, localId: 1, data: null }),
-                client.getSession({ url, localId: 2, data: null }),
+                client.resolve({ url, localId: 1, data: null }),
+                client.resolve({ url, localId: 2, data: null }),
             ]);
 
             expect(
@@ -1082,7 +1082,7 @@ describe("getSession", () => {
             makeClient();
         sessionPersistence.restoreSession.mockResolvedValue(makeSessionDto(7));
 
-        const result = await client.getSession({
+        const result = await client.resolve({
             url: new URL("https://app.example/?email=user%40proton.me"),
             email: "user@proton.me",
             data: null,
@@ -1109,7 +1109,7 @@ describe("getSession", () => {
         authorizeClient.parseCallbackUrl.mockReturnValue(null);
         sessionPersistence.restoreSession.mockResolvedValue(makeSessionDto(7));
 
-        const result = await client.getSession({
+        const result = await client.resolve({
             url: new URL("https://app.example/"),
             localId: 7,
             data: null,

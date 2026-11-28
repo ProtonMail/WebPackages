@@ -5,7 +5,7 @@
 ## Parts
 
 ```
-client/             AccountClient (what apps use) and SessionBootstrapClient (getSession's logic)
+client/             AccountClient (what apps use) and SessionResolver (session.get's logic)
   ├──► authorize/         forks: authorize URLs, the tab's fork state, pulling forks
   ├──► account-sessions/  the sessions account has: the iaas cookie, the switcher list
   └──► session/           the app's saved sessions: IndexedDB, the tab cache, crypto,
@@ -20,15 +20,15 @@ Imports only go down this graph, type-only imports included, so that a change to
 
 The export map in `package.json` is the contract. [`account.api.md`](../account.api.md) is generated from the declarations of every entry and of the internal modules they reference. `pnpm typecheck` fails when the API changes and the report hasn't been updated with `pnpm api-report`.
 
-| Entry                                                                                                                                                                                   | For                                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `client/account-client.ts`                                                                                                                                                              | Most apps: `getSession`, `listSessions`, `createAuthorizeUrl`, `getAuthorizeLink`, `signOut` |
-| `session/local-id.ts`                                                                                                                                                                   | `/u/<localId>` URLs                                                                          |
-| `session/session-persistence.ts`                                                                                                                                                        | The `Session` type, and saving and restoring sessions directly                               |
-| `session/access-type.ts`                                                                                                                                                                | The access type bitmask of a session                                                         |
-| `client/session-bootstrap-client.ts`, `authorize/authorize-client.ts`, `account-sessions/account-sessions-client.ts` (`LocalSessionDto`), `account-sessions/account-sessions-cookie.ts` | Apps that build `AccountClient`'s parts themselves                                           |
+| Entry                                                                                                                                                                           | For                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `client/account-client.ts`                                                                                                                                                      | Most apps: `session` (`get`, `signOut`), `accounts` (`list`) and `authorize` (`createUrl`, `getLink`) |
+| `session/local-id.ts`                                                                                                                                                           | `/u/<localId>` URLs                                                                                   |
+| `session/session-persistence.ts`                                                                                                                                                | The `Session` type, and saving and restoring sessions directly                                        |
+| `session/access-type.ts`                                                                                                                                                        | The access type bitmask of a session                                                                  |
+| `client/session-resolver.ts`, `authorize/authorize-client.ts`, `account-sessions/account-sessions-client.ts` (`LocalSessionDto`), `account-sessions/account-sessions-cookie.ts` | Apps that build `AccountClient`'s parts themselves                                                    |
 
-## getSession
+## session.get
 
 On account's callback URL it pulls the fork. If the fork lands on a local id that already has the same session, it keeps that session and revokes the fork. Otherwise it saves the fork and revokes whatever it replaces. Anywhere else, for `/u/N`:
 
@@ -60,9 +60,10 @@ A call while one for the same URL, local id and email runs gets that call's resu
 
 ## Rules
 
-- **Public types don't carry storage records.** `Session` is flat and `listSessions` returns the API's `LocalSessionDto`, so storage can change without breaking apps.
+- **Public types don't carry storage records.** `Session` is flat and `accounts.list` returns the API's `LocalSessionDto`, so storage can change without breaking apps.
 - **Each `SessionDb` call opens its own IndexedDB connection and closes it.** An open connection would keep a newer app version, e.g. in another tab, from upgrading the database.
 - **Each API request is made in one place.** The requests used from more than one place are in `session/session-requests.ts`.
+- **`AccountClient`'s methods are grouped by what they act on:** `session`, `accounts` and `authorize`, each with short verbs, e.g. `session.get` and `authorize.createUrl`. None sit on `AccountClient` itself.
 - **Names use one verb per meaning:**
 
     | Verb      | Meaning                                   |
@@ -86,7 +87,7 @@ A call while one for the same URL, local id and email runs gets that call's resu
 
 ## Known limits
 
-- **Account writes `iaas` from JavaScript**, and Safari and Brave cap such cookies at 7 days. Every `getSession` that returns a session extends it, but after a week without any Proton app, the cookie is gone and a dead `/u/N` goes to account.
-- **Account leaves OAuth and MSP sessions out of `iaas`.** If an app is opened with one, `getSession` would fall back to another account instead of forking it.
+- **Account writes `iaas` from JavaScript**, and Safari and Brave cap such cookies at 7 days. Every `session.get` that returns a session extends it, but after a week without any Proton app, the cookie is gone and a dead `/u/N` goes to account.
+- **Account leaves OAuth and MSP sessions out of `iaas`.** If an app is opened with one, `session.get` would fall back to another account instead of forking it.
 - **The tab cache is used without asking the API.** That relies on signing out at account also revoking the app's forks, including when account later reuses the local id.
 - **`authorize/authorize-client.ts` holds the authorize URLs, the tab's fork state, callback parsing and the HTTP client together.** They share the authorize vocabulary and change together. Split it if it keeps growing.

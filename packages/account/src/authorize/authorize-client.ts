@@ -65,7 +65,7 @@ export type AuthorizeIntent =
     | { type: "reauthorize"; email?: string };
 
 /**
- * `getSession`'s own: resumes the session `localId` at account if it's still
+ * `session.get`'s own: resumes the session `localId` at account if it's still
  * there, otherwise lets account decide, picking the account with `email` if
  * it's signed in
  */
@@ -470,7 +470,7 @@ export class AuthorizeClient {
      *
      * The fork is bound to a new fork secret: account only gets its SHA-256,
      * and the secret is kept in this tab with `data`, in a new
-     * {@link AuthorizeState} whose key is the fork's state. `getSession`
+     * {@link AuthorizeState} whose key is the fork's state. `session.get`
      * presents the secret when it pulls the fork, and returns `data`.
      *
      * If the secret can't be created, the fork is left unbound rather than

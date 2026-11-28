@@ -21,20 +21,20 @@ const url = new URL(window.location.href);
 // Splits e.g. /u/1/inbox into localId 1 and /inbox
 const localIdUrl = LocalIdUrl.fromUrl(url);
 
-// Set once getSession returns a session
+// Set once session.get returns a session
 let localId: number | undefined;
 let signingOut = false;
 
 // The API no longer accepts the session: drop it and sign in again
 const handleSessionExpired = async () => {
-    // Before getSession returns, it handles a bad session itself. A burst of
+    // Before session.get returns, it handles a bad session itself. A burst of
     // 401s signs out once.
     if (localId === undefined || signingOut) {
         return;
     }
     signingOut = true;
     window.location.assign(
-        await accountClient.signOut({ type: "unauthorized", localId }),
+        await accountClient.session.signOut({ type: "unauthorized", localId }),
     );
 };
 
@@ -69,7 +69,7 @@ const accountClient = new AccountClient({
     ),
 });
 
-const result = await accountClient.getSession({
+const result = await accountClient.session.get({
     url: localIdUrl.url,
     localId: localIdUrl.localId,
     // Comes back with the session if the user has to go through account
@@ -101,27 +101,27 @@ if (result.type === "unauthorized") {
 
 `result.session.keyPassword` unlocks the user's keys, if the app needs them.
 
-`getSession` rejects with a `GetSessionError` when it can't get an answer, e.g. when the API answers 503 or the user is offline. Its `cause` is what went wrong. It doesn't mean the user is signed out, so show an error the user can retry from instead of sending them to account.
+`session.get` rejects with a `GetSessionError` when it can't get an answer, e.g. when the API answers 503 or the user is offline. Its `cause` is what went wrong. It doesn't mean the user is signed out, so show an error the user can retry from instead of sending them to account.
 
-If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `getSession` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
+If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `session.get` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
 
-Pass `email`, e.g. from `?email=`, to get the account with that address. Without a local ID, `getSession` then sends the user to account, which picks the signed-in account with that address, rather than resuming the last used session, which may be another account. With a local ID, `email` only reaches account when no session can be resumed.
+Pass `email`, e.g. from `?email=`, to get the account with that address. Without a local ID, `session.get` then sends the user to account, which picks the signed-in account with that address, rather than resuming the last used session, which may be another account. With a local ID, `email` only reaches account when no session can be resumed.
 
 The app must serve:
 
 - `/api` on its own origin, proxied to the Proton API. The session lives in cookies set on that origin.
-- `/login`, where account sends the user back with the fork in the URL hash. Serve the app there too, and call `getSession` as above.
+- `/login`, where account sends the user back with the fork in the URL hash. Serve the app there too, and call `session.get` as above.
 
 `app` must be an app account knows: account uses it to find where to send the user back. On `localhost`, the example uses production account, so `/api` must proxy to the production API. Pass `redirectUrl: new URL("/", url.origin)` too, so account sends the user back to `localhost`.
 
 ### Without `/u/<localId>` URLs
 
-`localId` is optional. Without it, `getSession` returns a session account has that still works, this tab's own first, then the most recently used, and the app keeps the local ID wherever it wants, or not at all:
+`localId` is optional. Without it, `session.get` returns a session account has that still works, this tab's own first, then the most recently used, and the app keeps the local ID wherever it wants, or not at all:
 
 ```ts
 const url = new URL(window.location.href);
 
-const result = await accountClient.getSession({
+const result = await accountClient.session.get({
     url,
     data: { href: url.href },
 });
@@ -146,7 +146,10 @@ Pass `localId` again to get a specific session, e.g. one the user picked.
 ## Sign out
 
 ```ts
-const nextUrl = await accountClient.signOut({ type: "signOut", localId });
+const nextUrl = await accountClient.session.signOut({
+    type: "signOut",
+    localId,
+});
 window.location.assign(nextUrl);
 ```
 
@@ -156,20 +159,20 @@ When the API no longer accepts the session, `handleSessionExpired` above signs o
 
 ```ts
 window.location.assign(
-    await accountClient.createAuthorizeUrl({ type: "switch" }),
+    await accountClient.authorize.createUrl({ type: "switch" }),
 );
 ```
 
-`{ type: "add-account" }` signs in to another account. For an `href` that may open in a new tab, use `accountClient.getAuthorizeLink(intent)`.
+`{ type: "add-account" }` signs in to another account. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
 
 To list the other signed-in accounts, e.g. in an account menu:
 
 ```ts
-const otherSessions = (await accountClient.listSessions()).filter(
+const otherSessions = (await accountClient.accounts.list()).filter(
     (session) => session.LocalID !== localId,
 );
 // Link each to `/u/${session.LocalID}/`, labelled with session.DisplayName
 // or session.PrimaryEmail
 ```
 
-`listSessions` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.
+`accounts.list` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.

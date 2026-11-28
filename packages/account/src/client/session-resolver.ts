@@ -17,7 +17,7 @@ import {
 } from "../authorize/authorize-client.ts";
 import type { AccountSessionsCookie } from "../account-sessions/account-sessions-cookie.ts";
 
-/** What `getSession` rejects with, the error it couldn't handle as its cause */
+/** What `session.get` rejects with, the error it couldn't handle as its cause */
 export class GetSessionError extends Error {
     private constructor(message: string, cause: unknown) {
         super(message, { cause });
@@ -44,7 +44,7 @@ export interface AuthenticatedResult<T> {
     type: "authenticated";
     session: Session;
     /**
-     * What `getSession` was given when it requested the fork, if this session
+     * What `session.get` was given when it requested the fork, if this session
      * comes from one
      */
     data: T | null;
@@ -94,7 +94,7 @@ const isSameSession = (existing: Session, { session }: PulledFork) =>
     existing.trusted === session.trusted &&
     existing.keyPassword === session.keyPassword;
 
-export class SessionBootstrapClient {
+export class SessionResolver {
     #authorizeClient: AuthorizeClient;
     #sessionPersistence: SessionPersistence;
     #accountSessionsCookie: AccountSessionsCookie;
@@ -285,14 +285,14 @@ export class SessionBootstrapClient {
      * effect under StrictMode, would fail its pull and send the user to
      * account.
      */
-    getSession<T = null>(
+    resolve<T = null>(
         parameters: GetSessionOptions<T>,
     ): Promise<GetSessionResult<T>> {
         const { url, localId, email } = parameters;
         const key = JSON.stringify([url.href, localId, email]);
         let pending = this.#pendingSessions.get(key);
         if (!pending) {
-            pending = this.#getSession(parameters).finally(() =>
+            pending = this.#resolve(parameters).finally(() =>
                 this.#pendingSessions.delete(key),
             );
             this.#pendingSessions.set(key, pending);
@@ -301,7 +301,7 @@ export class SessionBootstrapClient {
         return pending as Promise<GetSessionResult<T>>;
     }
 
-    async #getSession<T>({
+    async #resolve<T>({
         url,
         localId,
         email,

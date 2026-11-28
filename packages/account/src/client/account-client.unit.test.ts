@@ -16,10 +16,7 @@ import {
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { AccountClient } from "./account-client.ts";
-import {
-    GetSessionError,
-    type GetSessionResult,
-} from "./session-bootstrap-client.ts";
+import { GetSessionError, type GetSessionResult } from "./session-resolver.ts";
 import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
 import { serializeSignOutUsers } from "../authorize/signout-parameters.ts";
@@ -90,7 +87,7 @@ describe("AccountClient options", () => {
     });
 });
 
-describe("AccountClient.getSession from a fork", () => {
+describe("AccountClient.session.get from a fork", () => {
     /** A fork for local id 4 from account, as the callback URL brings it */
     const makeFork = async () => {
         const key = generateKey();
@@ -152,7 +149,7 @@ describe("AccountClient.getSession from a fork", () => {
         });
         await saveSession(4);
 
-        const result = await accountClient.getSession({ url, data: null });
+        const result = await accountClient.session.get({ url, data: null });
 
         expect(result.type === "authenticated" && result.session.uid).toBe(
             "fork-uid",
@@ -166,7 +163,7 @@ describe("AccountClient.getSession from a fork", () => {
     });
 });
 
-describe("AccountClient.getSession offline", () => {
+describe("AccountClient.session.get offline", () => {
     it("rejects with a GetSessionError, and keeps the saved session", async () => {
         const offline = new TypeError("Failed to fetch");
         const accountClient = new AccountClient({
@@ -182,7 +179,7 @@ describe("AccountClient.getSession offline", () => {
         await saveSession(4);
 
         const error = await captureRejection(
-            accountClient.getSession({
+            accountClient.session.get({
                 url: new URL("https://calendar.proton.me/"),
                 localId: 4,
                 data: null,
@@ -199,23 +196,23 @@ describe("AccountClient.getSession offline", () => {
     });
 });
 
-describe("AccountClient.getSession data", () => {
+describe("AccountClient.session.get data", () => {
     it("is optional, and comes back typed as the app passed it", () => {
         const { accountClient } = makeAccountClient();
         const url = new URL("https://calendar.proton.me/");
 
-        expectTypeOf(accountClient.getSession({ url })).toEqualTypeOf<
+        expectTypeOf(accountClient.session.get({ url })).toEqualTypeOf<
             Promise<GetSessionResult<null>>
         >();
         expectTypeOf(
-            accountClient.getSession({ url, data: { href: url.href } }),
+            accountClient.session.get({ url, data: { href: url.href } }),
         ).toEqualTypeOf<Promise<GetSessionResult<{ href: string }>>>();
     });
 
     it("keeps no data in this tab without it, when the user goes to account", async () => {
         const { accountClient } = makeAccountClient();
 
-        const result = await accountClient.getSession({
+        const result = await accountClient.session.get({
             url: new URL("https://calendar.proton.me/"),
         });
 
@@ -230,11 +227,11 @@ describe("AccountClient.getSession data", () => {
     });
 });
 
-describe("AccountClient.createAuthorizeUrl", () => {
+describe("AccountClient.authorize.createUrl", () => {
     it("requests a fork for the app, bound to a fork secret kept with the data", async () => {
         const { accountClient } = makeAccountClient();
 
-        const url = await accountClient.createAuthorizeUrl(
+        const url = await accountClient.authorize.createUrl(
             { type: "add-account" },
             { returnTo: "/inbox" },
         );
@@ -254,11 +251,11 @@ describe("AccountClient.createAuthorizeUrl", () => {
     });
 });
 
-describe("AccountClient.getAuthorizeLink", () => {
+describe("AccountClient.authorize.getLink", () => {
     it("links to account for the app, without binding the fork", () => {
         const { accountClient } = makeAccountClient();
 
-        const url = accountClient.getAuthorizeLink({ type: "switch" });
+        const url = accountClient.authorize.getLink({ type: "switch" });
 
         expect(`${url.origin}${url.pathname}`).toBe(
             "https://account.proton.me/authorize",
@@ -270,12 +267,12 @@ describe("AccountClient.getAuthorizeLink", () => {
     });
 });
 
-describe("AccountClient.signOut", () => {
+describe("AccountClient.session.signOut", () => {
     it("revokes the session and signs its user out at account", async () => {
         const { accountClient, fetch } = makeAccountClient();
         await saveSession(4);
 
-        const url = await accountClient.signOut({
+        const url = await accountClient.session.signOut({
             type: "signOut",
             localId: 4,
         });
@@ -297,7 +294,7 @@ describe("AccountClient.signOut", () => {
     it("still signs out at account without the session", async () => {
         const { accountClient } = makeAccountClient();
 
-        const url = await accountClient.signOut({
+        const url = await accountClient.session.signOut({
             type: "signOut",
             localId: 4,
         });
@@ -315,7 +312,7 @@ describe("AccountClient.signOut", () => {
             const { accountClient, fetch } = makeAccountClient();
             await saveSession(4);
 
-            const url = await accountClient.signOut({
+            const url = await accountClient.session.signOut({
                 type: "unauthorized",
                 localId: 4,
                 email,

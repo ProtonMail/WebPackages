@@ -12,7 +12,7 @@
     "type": "module",
     "exports": {
         "./client/account-client.ts": "./src/client/account-client.ts",
-        "./client/session-bootstrap-client.ts": "./src/client/session-bootstrap-client.ts",
+        "./client/session-resolver.ts": "./src/client/session-resolver.ts",
         "./authorize/authorize-client.ts": "./src/authorize/authorize-client.ts",
         "./session/session-persistence.ts": "./src/session/session-persistence.ts",
         "./session/access-type.ts": "./src/session/access-type.ts",

@@ -250,6 +250,8 @@ describe("AuthorizeClient.createAuthorizeUrl", () => {
         expect(url.searchParams.get("reason")).toBe("not-found");
         expect(url.searchParams.get("email")).toBe("user@proton.me");
         expect(url.searchParams.has("t")).toBe(false);
+        // Account then shows its sign-in page when no account is signed in
+        expect(url.searchParams.has("uru")).toBe(false);
     });
 });
 

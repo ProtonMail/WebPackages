@@ -1090,6 +1090,61 @@ describe("restoreOrAuthorize with the last-used fallback, as the clients repo", 
 });
 
 describe("resolve", () => {
+    it.each<
+        [
+            string,
+            (
+                setup: ReturnType<typeof makeClient>,
+            ) => Omit<GetSessionOptions<null>, "signedOutPath">,
+        ]
+    >([
+        [
+            "the session can't be restored",
+            ({ sessionPersistence }) => {
+                sessionPersistence.restoreSession.mockRejectedValue(
+                    new SessionAuthError({
+                        code: SessionErrorCode.SessionExpired,
+                    }),
+                );
+                return { url: new URL("https://app.example/"), localId: 5 };
+            },
+        ],
+        [
+            "only an email is given",
+            () => ({
+                url: new URL("https://app.example/"),
+                email: "user@proton.me",
+            }),
+        ],
+        [
+            "the fork can't be pulled",
+            ({ authorizeClient }) => {
+                authorizeClient.parseCallbackUrl.mockReturnValue(
+                    makeCallbackParams(),
+                );
+                authorizeClient.pullFork.mockRejectedValue(
+                    new AuthorizeUnprocessableError(422, {}),
+                );
+                return { url: new URL("https://app.example/login") };
+            },
+        ],
+    ])(
+        "has account send users with no account signed in to signedOutPath when %s",
+        async (_, arrange) => {
+            const setup = makeClient();
+
+            const result = await setup.client.resolve({
+                ...arrange(setup),
+                signedOutPath: "/guest",
+            });
+
+            if (result.type !== "unauthorized") {
+                throw new Error("expected unauthorized result");
+            }
+            expect(result.authorizeUrl.searchParams.get("uru")).toBe("/guest");
+        },
+    );
+
     it("routes to the callback flow when the URL has callback params", async () => {
         const {
             client,

@@ -73,6 +73,11 @@ export interface GetSessionOptions<T> {
      * with the session once back
      */
     data?: T;
+    /**
+     * A page of this app, e.g. a guest page, where account sends the user
+     * instead of its sign-in page when no account is signed in there
+     */
+    signedOutPath?: `/${string}`;
 }
 
 const getResumeReason = (code: SessionErrorCode): ResumeIntent["reason"] => {
@@ -164,9 +169,9 @@ export class SessionResolver {
     async #handleCallback<T>({
         authorizeCallbackParameters,
         localId,
-    }: {
+        signedOutPath,
+    }: Pick<GetSessionOptions<T>, "localId" | "signedOutPath"> & {
         authorizeCallbackParameters: AuthorizeCallbackParameters;
-        localId?: number;
     }): Promise<GetSessionResult<T>> {
         const { state } = authorizeCallbackParameters.dto;
         const authorizeState = AuthorizeState.read<T>(state);
@@ -192,7 +197,7 @@ export class SessionResolver {
                 // The new fork gets its own state, carrying the data over
                 const authorizeUrl =
                     await this.#authorizeClient.createAuthorizeUrl(
-                        { type: "resume", localId },
+                        { type: "resume", localId, signedOutPath },
                         authorizeState.data,
                     );
                 AuthorizeState.remove(state);
@@ -268,15 +273,12 @@ export class SessionResolver {
         localId,
         email,
         data,
-    }: {
-        localId?: number;
-        email?: string;
-        data?: T;
-    }): Promise<GetSessionResult<T>> {
+        signedOutPath,
+    }: Omit<GetSessionOptions<T>, "url">): Promise<GetSessionResult<T>> {
         // The last used session may be another account
         if (localId === undefined && email !== undefined) {
             const authorizeUrl = await this.#authorizeClient.createAuthorizeUrl(
-                { type: "resume", email },
+                { type: "resume", email, signedOutPath },
                 data,
             );
             return { type: "unauthorized", authorizeUrl };
@@ -293,6 +295,7 @@ export class SessionResolver {
                             localId: localId ?? error.localId,
                             reason: getResumeReason(error.code),
                             email,
+                            signedOutPath,
                         },
                         data,
                     );
@@ -329,6 +332,7 @@ export class SessionResolver {
         localId,
         email,
         data,
+        signedOutPath,
     }: GetSessionOptions<T>): Promise<GetSessionResult<T>> {
         const authorizeCallbackParameters =
             this.#authorizeClient.parseCallbackUrl(url);
@@ -337,8 +341,14 @@ export class SessionResolver {
             ? await this.#handleCallback({
                   authorizeCallbackParameters,
                   localId,
+                  signedOutPath,
               })
-            : await this.#restoreOrAuthorize({ localId, email, data });
+            : await this.#restoreOrAuthorize({
+                  localId,
+                  email,
+                  data,
+                  signedOutPath,
+              });
         if (result.type === "authenticated") {
             // Browsers such as Safari and Brave cap cookie lifetimes
             this.#accountSessionsCookie.extendLifetime();

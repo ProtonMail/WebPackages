@@ -106,6 +106,11 @@ export interface GetSessionOptions<T> {
      * with the session once back
      */
     data?: T;
+    /**
+     * A page of this app, e.g. a guest page, where account sends the user
+     * instead of its sign-in page when no account is signed in there
+     */
+    signedOutPath?: `/${string}`;
 }
 export declare class SessionResolver {
     #private;
@@ -165,6 +170,7 @@ export declare const AccountAuthorizeQueryParameters: {
     PayloadType: string;
     SignOutType: string;
     ClearDeviceRecovery: string;
+    UnauthenticatedReturnUrl: string;
 };
 export interface AuthorizeParametersOptions {
     app: `proton-${string}`;
@@ -187,6 +193,11 @@ export interface AuthorizeParametersOptions {
     forkChallenge?: string;
     /** Asks account for the offline key, see {@link AuthorizeClientOptions} */
     offlineKey?: boolean;
+    /**
+     * Where account sends the user, on the app, when no account is signed in
+     * there
+     */
+    signedOutPath?: `/${string}`;
 }
 /** Why the app sends the user to account, which forks a session back to it */
 export type AuthorizeIntent =
@@ -234,6 +245,8 @@ export interface ResumeIntent {
     localId?: number;
     reason?: "expired" | "not-found" | "corrupted";
     email?: string;
+    /** See `GetSessionOptions.signedOutPath` */
+    signedOutPath?: `/${string}`;
 }
 export declare class AuthorizeParameters {
     #private;

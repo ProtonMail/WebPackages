@@ -39,6 +39,7 @@ export const AccountAuthorizeQueryParameters = {
     PayloadType: "pt",
     SignOutType: "type",
     ClearDeviceRecovery: "clear-recovery",
+    UnauthenticatedReturnUrl: "uru",
 };
 
 /** The only fork payload version {@link AuthorizeClient.pullFork} decrypts */
@@ -65,6 +66,11 @@ export interface AuthorizeParametersOptions {
     forkChallenge?: string;
     /** Asks account for the offline key, see {@link AuthorizeClientOptions} */
     offlineKey?: boolean;
+    /**
+     * Where account sends the user, on the app, when no account is signed in
+     * there
+     */
+    signedOutPath?: `/${string}`;
 }
 
 /** Why the app sends the user to account, which forks a session back to it */
@@ -104,6 +110,8 @@ export interface ResumeIntent {
     localId?: number;
     reason?: "expired" | "not-found" | "corrupted";
     email?: string;
+    /** See `GetSessionOptions.signedOutPath` */
+    signedOutPath?: `/${string}`;
 }
 
 type IntentParameters = Omit<
@@ -140,6 +148,7 @@ const getIntentParameters = (
                 localId: intent.localId,
                 reason: intent.reason,
                 email: intent.email,
+                signedOutPath: intent.signedOutPath,
             };
     }
 };
@@ -230,6 +239,12 @@ export class AuthorizeParameters {
             searchParams.append(
                 AccountAuthorizeQueryParameters.ClearDeviceRecovery,
                 "true",
+            );
+        }
+        if (options.signedOutPath !== undefined) {
+            searchParams.append(
+                AccountAuthorizeQueryParameters.UnauthenticatedReturnUrl,
+                options.signedOutPath,
             );
         }
         const hashParams = new URLSearchParams();

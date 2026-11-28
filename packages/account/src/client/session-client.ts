@@ -1,0 +1,162 @@
+import type { AccountSessionsClient } from "../account-sessions/account-sessions-client.ts";
+import type {
+    AuthorizeClient,
+    SignOutSession,
+} from "../authorize/authorize-client.ts";
+import type { SessionDb } from "../session/session-db.ts";
+import type {
+    Session,
+    SessionPersistence,
+} from "../session/session-persistence.ts";
+import type {
+    GetSessionOptions,
+    GetSessionResult,
+    SessionResolver,
+} from "./session-resolver.ts";
+
+export type SignOutOptions =
+    /**
+     * The user signs out: the session is revoked, then signed out at account.
+     * With `all`, every account this app and account know is, and with
+     * `clearDeviceRecovery`, account deletes its device recovery data of
+     * their users too.
+     */
+    | {
+          type: "signOut";
+          localId: number;
+          all?: boolean;
+          clearDeviceRecovery?: boolean;
+      }
+    /**
+     * The API no longer accepts the session: it's dropped, and account forks
+     * it again if it still has it, otherwise the user signs in again, as
+     * `email` if known
+     */
+    | { type: "unauthorized"; localId: number; email?: string };
+
+/** This app's session */
+export class SessionClient {
+    #sessionResolver: SessionResolver;
+    #sessionPersistence: SessionPersistence;
+    #sessionDb: SessionDb;
+    #authorizeClient: AuthorizeClient;
+    #accountSessionsClient: AccountSessionsClient;
+
+    constructor({
+        sessionResolver,
+        sessionPersistence,
+        sessionDb,
+        authorizeClient,
+        accountSessionsClient,
+    }: {
+        sessionResolver: SessionResolver;
+        sessionPersistence: SessionPersistence;
+        sessionDb: SessionDb;
+        authorizeClient: AuthorizeClient;
+        accountSessionsClient: AccountSessionsClient;
+    }) {
+        this.#sessionResolver = sessionResolver;
+        this.#sessionPersistence = sessionPersistence;
+        this.#sessionDb = sessionDb;
+        this.#authorizeClient = authorizeClient;
+        this.#accountSessionsClient = accountSessionsClient;
+    }
+
+    /**
+     * Gets the session: from the fork if `url` is account's callback, from
+     * storage otherwise. If there's none, returns where to send the user to
+     * get one. A call while one for the same URL runs gets its result.
+     */
+    get<T = null>(options: GetSessionOptions<T>): Promise<GetSessionResult<T>> {
+        return this.#sessionResolver.resolve<T>(options);
+    }
+
+    /**
+     * Signs the session out of this app, and returns where to send the user
+     * next: navigate to it in this tab.
+     */
+    async signOut(options: SignOutOptions): Promise<URL> {
+        if (options.type === "signOut" && options.all) {
+            return this.#signOutAll(
+                options.localId,
+                options.clearDeviceRecovery,
+            );
+        }
+        const userId = await this.#sessionPersistence.removeSession(
+            options.localId,
+            { revoke: options.type === "signOut" },
+        );
+        if (options.type === "unauthorized") {
+            return this.#authorizeClient.createAuthorizeUrl({
+                type: "reauthorize",
+                localId: options.localId,
+                email: options.email,
+            });
+        }
+        return this.#authorizeClient.createAuthorizeUrl({
+            type: "sign-out",
+            sessions:
+                userId === undefined
+                    ? []
+                    : [{ localId: options.localId, userId }],
+            clearDeviceRecovery: options.clearDeviceRecovery,
+        });
+    }
+
+    /**
+     * Calls `listener` when a user's saved session leaves this app, in this
+     * tab: signed out, no longer accepted by the API, or replaced by another
+     * user's session at its local id. E.g. to delete the user's data kept
+     * here. The step that removed it waits for `listener`. Returns a function
+     * that stops it.
+     */
+    onRemoved(
+        listener: (
+            session: Pick<Session, "localId" | "userId">,
+        ) => void | Promise<void>,
+    ): () => void {
+        return this.#sessionDb.onRemoved(listener);
+    }
+
+    /**
+     * Revokes every session saved here, and has account revoke every one it
+     * lists, as the clients repo does
+     */
+    async #signOutAll(localId: number, clearDeviceRecovery?: boolean) {
+        // Listed first, while the session in use can still ask the API
+        const listed = await this.#accountSessionsClient.list().catch(() => []);
+        const localIds = new Set([
+            localId,
+            ...(await this.#sessionPersistence.listSavedLocalIds()),
+        ]);
+        const saved = await Promise.all(
+            [...localIds].map(async (localId) => ({
+                localId,
+                userId: await this.#sessionPersistence.removeSession(localId, {
+                    revoke: true,
+                }),
+            })),
+        );
+        const sessions = new Map<string, SignOutSession>();
+        for (const session of [
+            ...saved,
+            ...listed.map(({ LocalID, UserID }) => ({
+                localId: LocalID,
+                userId: UserID,
+            })),
+        ]) {
+            if (session.userId !== undefined) {
+                sessions.set(`${session.localId}:${session.userId}`, {
+                    localId: session.localId,
+                    userId: session.userId,
+                });
+            }
+        }
+        return this.#authorizeClient.createAuthorizeUrl({
+            type: "sign-out",
+            sessions: [...sessions.values()],
+            all: true,
+            clearDeviceRecovery,
+        });
+    }
+}

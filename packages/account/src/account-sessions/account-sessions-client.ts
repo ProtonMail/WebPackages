@@ -44,10 +44,11 @@ export class AccountSessionsClient {
     }
 
     /**
-     * The signed-in sessions this app knows, from its own storage or account's
-     * `iaas` cookie. Asks the API again only once those change.
+     * The signed-in sessions this app knows, e.g. for an account switcher,
+     * including the one in use: from its own storage or account's `iaas`
+     * cookie. Asks the API again only once those change.
      */
-    async listSessions(): Promise<LocalSessionDto[]> {
+    async list(): Promise<LocalSessionDto[]> {
         const dbSessions = await this.#sessionDb.getAll();
         const localIds = new Set([
             ...dbSessions.map(({ data }) => data.localId),

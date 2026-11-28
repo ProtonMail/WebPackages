@@ -64,7 +64,7 @@ A call while one for the same URL, local id and email runs gets that call's resu
 - **Public types don't carry storage records.** `Session` is flat and `accounts.list` returns the API's `LocalSessionDto`, so storage can change without breaking apps.
 - **Each `SessionDb` call opens its own IndexedDB connection and closes it.** An open connection would keep a newer app version, e.g. in another tab, from upgrading the database.
 - **Each API request is made in one place.** The requests used from more than one place are in `session/session-requests.ts`.
-- **`AccountClient`'s methods are grouped by what they act on:** `session`, `accounts` and `authorize`, each with short verbs, e.g. `session.get` and `authorize.createUrl`. None sit on `AccountClient` itself.
+- **`AccountClient`'s methods are grouped by what they act on:** `session`, `accounts` and `authorize`, each with short verbs, e.g. `session.get` and `authorize.createUrl`. None sit on `AccountClient` itself. Each group is a class, `SessionClient`, `AccountSessionsClient` and `AuthorizeUrlClient`, and `AccountClient` only builds them.
 - **Names use one verb per meaning:**
 
     | Verb      | Meaning                                   |

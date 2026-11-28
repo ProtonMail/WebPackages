@@ -52,7 +52,7 @@ export async function setItem(storageKey: string, data: string) {
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await
-export async function clearItem(storageKey: string) {
+export async function removeItem(storageKey: string) {
     window.name = "";
     sessionStorage.removeItem(storageKey);
 }

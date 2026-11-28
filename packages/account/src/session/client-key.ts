@@ -8,7 +8,7 @@ const getSerializedClientKey = (value: Uint8Array<ArrayBuffer>) => {
     return value.toBase64();
 };
 
-export const getClientKey = (value: string) => {
+export const importClientKey = (value: string) => {
     return importKey(getParsedClientKey(value));
 };
 

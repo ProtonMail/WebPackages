@@ -4,7 +4,7 @@ import {
     generateKey,
     importKey,
 } from "@protontech/crypto/subtle/aesGcm.ts";
-import { decryptPayload } from "./authorize-payload-crypto.ts";
+import { decryptForkPayload } from "./fork-payload-crypto.ts";
 
 /** A fork's payload as account encrypts it, with "fork" as associated data */
 const encryptPayload = async (key: CryptoKey, payload: unknown) =>
@@ -16,7 +16,7 @@ const encryptPayload = async (key: CryptoKey, payload: unknown) =>
         )
     ).toBase64();
 
-describe("decryptPayload", () => {
+describe("decryptForkPayload", () => {
     it.each([
         ["default", { type: "default", keyPassword: "key-password" }],
         [
@@ -32,7 +32,11 @@ describe("decryptPayload", () => {
         const key = await importKey(generateKey());
 
         expect(
-            await decryptPayload(key, await encryptPayload(key, payload), 3),
+            await decryptForkPayload(
+                key,
+                await encryptPayload(key, payload),
+                3,
+            ),
         ).toMatchObject({ keyPassword: "key-password" });
     });
 
@@ -40,7 +44,7 @@ describe("decryptPayload", () => {
         const key = await importKey(generateKey());
 
         expect(
-            await decryptPayload(
+            await decryptForkPayload(
                 key,
                 await encryptPayload(key, { type: "default" }),
                 3,
@@ -52,7 +56,7 @@ describe("decryptPayload", () => {
         const key = await importKey(generateKey());
         const data = await encryptPayload(key, { keyPassword: "key-password" });
 
-        await expect(decryptPayload(key, data, 1)).rejects.toThrow(
+        await expect(decryptForkPayload(key, data, 1)).rejects.toThrow(
             "Unsupported payload version",
         );
     });
@@ -63,7 +67,7 @@ describe("decryptPayload", () => {
         });
 
         await expect(
-            decryptPayload(await importKey(generateKey()), data, 3),
+            decryptForkPayload(await importKey(generateKey()), data, 3),
         ).rejects.toThrow();
     });
 });

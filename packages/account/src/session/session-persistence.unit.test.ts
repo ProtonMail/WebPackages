@@ -8,23 +8,26 @@ import {
     SessionErrorCode,
 } from "./session-persistence.ts";
 import { SessionDb } from "./session-db.ts";
-import { SessionMem } from "./session-mem.ts";
-import { generateClientKey, getClientKey } from "./client-key.ts";
-import { encryptBlob, decryptBlob } from "./session-blob-crypto.ts";
+import { TabSessionCache } from "./tab-session-cache.ts";
+import { generateClientKey, importClientKey } from "./client-key.ts";
+import {
+    encryptKeyPassword,
+    decryptKeyPassword,
+} from "./key-password-crypto.ts";
 import { captureRejection, FakeRequest, makeDbDto } from "../test-helpers.ts";
 
 // The crypto helpers have their own concerns; SessionPersistence is only
 // responsible for orchestration and error handling, so stub them out.
 vi.mock("./client-key.ts", () => ({
     generateClientKey: vi.fn(),
-    getClientKey: vi.fn(),
+    importClientKey: vi.fn(),
 }));
-vi.mock("./session-blob-crypto.ts", () => ({
-    encryptBlob: vi.fn(),
-    decryptBlob: vi.fn(),
+vi.mock("./key-password-crypto.ts", () => ({
+    encryptKeyPassword: vi.fn(),
+    decryptKeyPassword: vi.fn(),
 }));
 
-/** In-memory replacement for the secure session storage backing SessionMem. */
+/** In-memory replacement for the secure session storage backing TabSessionCache. */
 function makeMemStore() {
     const map = new Map<string, string>();
     return {
@@ -35,7 +38,7 @@ function makeMemStore() {
             map.set(key, data);
             return Promise.resolve();
         }),
-        clearItem: vi.fn((key: string): Promise<void> => {
+        removeItem: vi.fn((key: string): Promise<void> => {
             map.delete(key);
             return Promise.resolve();
         }),
@@ -52,16 +55,16 @@ function jsonResponse(status: number, body?: unknown): Promise<Response> {
 
 function setup(fetchImpl?: (request: Request) => Promise<Response>) {
     const sessionDb = new SessionDb();
-    const sessionMem = new SessionMem(makeMemStore());
+    const tabSessionCache = new TabSessionCache(makeMemStore());
     const fetch = vi.fn<
         (request: Request, init?: unknown) => Promise<Response>
     >(fetchImpl ?? (() => jsonResponse(200)));
     const persistence = new SessionPersistence({
         fetch: fetch as unknown as typeof window.fetch,
         sessionDb,
-        sessionMem,
+        tabSessionCache,
     });
-    return { persistence, sessionDb, sessionMem, fetch };
+    return { persistence, sessionDb, tabSessionCache, fetch };
 }
 
 beforeEach(() => {
@@ -72,9 +75,9 @@ beforeEach(() => {
         serializedData: "serialized-client-key",
         key: {} as CryptoKey,
     });
-    vi.mocked(getClientKey).mockResolvedValue({} as CryptoKey);
-    vi.mocked(encryptBlob).mockResolvedValue(new Uint8Array([9, 9, 9]));
-    vi.mocked(decryptBlob).mockResolvedValue("decrypted-key-password");
+    vi.mocked(importClientKey).mockResolvedValue({} as CryptoKey);
+    vi.mocked(encryptKeyPassword).mockResolvedValue(new Uint8Array([9, 9, 9]));
+    vi.mocked(decryptKeyPassword).mockResolvedValue("decrypted-key-password");
 });
 
 afterEach(() => {
@@ -84,20 +87,11 @@ afterEach(() => {
 
 describe("SessionError naming", () => {
     it("reports the concrete subclass name", () => {
-        const base = new SessionError(
-            SessionErrorCode.Network,
-            null,
-            0,
-            null,
-            null,
-        );
-        const auth = new SessionAuthError(
-            SessionErrorCode.SessionExpired,
-            null,
-            401,
-            null,
-            null,
-        );
+        const base = new SessionError({ code: SessionErrorCode.Network });
+        const auth = new SessionAuthError({
+            code: SessionErrorCode.SessionExpired,
+            status: 401,
+        });
 
         expect(base.name).toBe("SessionError");
         expect(auth.name).toBe("SessionAuthError");
@@ -105,14 +99,14 @@ describe("SessionError naming", () => {
     });
 });
 
-describe("getSession from the API", () => {
+describe("restoreSession from the API", () => {
     it("unlocks the saved session with the API's client key", async () => {
         const { persistence, sessionDb, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         await sessionDb.save(makeDbDto(1));
 
-        expect(await persistence.getSession(1)).toEqual({
+        expect(await persistence.restoreSession(1)).toEqual({
             localId: 1,
             uid: "uid-1",
             userId: "user-1",
@@ -135,11 +129,12 @@ describe("getSession from the API", () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(401));
         await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(
             SessionErrorCode.SessionExpired,
         );
+        expect((error as SessionError).localId).toBe(1);
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 
@@ -147,16 +142,32 @@ describe("getSession from the API", () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(500, {}));
         await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
+    });
+
+    it("throws a Network error without a response, e.g. offline, and keeps the session", async () => {
+        const offline = new TypeError("Failed to fetch");
+        const { persistence, sessionDb } = setup(() => Promise.reject(offline));
+        await sessionDb.save(makeDbDto(1));
+
+        const error = await captureRejection(persistence.restoreSession(1));
+        expect(error).toBeInstanceOf(SessionError);
+        expect(error).toMatchObject({
+            code: SessionErrorCode.Network,
+            localId: 1,
+            status: 0,
+            cause: offline,
+        });
+        expect(await sessionDb.get(1)).toBeDefined();
     });
 
     it("throws a Network error when the ClientKey is missing", async () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(200, {}));
         await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
     });
@@ -165,24 +176,28 @@ describe("getSession from the API", () => {
         const { persistence, sessionDb } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        vi.mocked(decryptBlob).mockRejectedValueOnce(new Error("bad key"));
+        vi.mocked(decryptKeyPassword).mockRejectedValueOnce(
+            new Error("bad key"),
+        );
         await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Decryption);
+        expect((error as SessionError).localId).toBe(1);
+        expect((error as SessionError).cause).toEqual(new Error("bad key"));
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 });
 
-describe("getValidSession", () => {
+describe("checkSession", () => {
     it("returns the stored session the API still accepts", async () => {
         const { persistence, sessionDb, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         await sessionDb.save(makeDbDto(1));
 
-        const result = await persistence.getValidSession(1);
+        const result = await persistence.checkSession(1);
 
         expect(result?.uid).toBe("uid-1");
         expect(result?.clientKey).toBe("network-client-key");
@@ -192,7 +207,7 @@ describe("getValidSession", () => {
     it("returns undefined when there's no session", async () => {
         const { persistence, fetch } = setup();
 
-        expect(await persistence.getValidSession(1)).toBeUndefined();
+        expect(await persistence.checkSession(1)).toBeUndefined();
         expect(fetch).not.toHaveBeenCalled();
     });
 
@@ -204,12 +219,12 @@ describe("getValidSession", () => {
             );
             await sessionDb.save(makeDbDto(1));
 
-            expect(await persistence.getValidSession(1)).toBeUndefined();
+            expect(await persistence.checkSession(1)).toBeUndefined();
         },
     );
 });
 
-describe("getPreferredLocalIds", () => {
+describe("listSavedLocalIds", () => {
     /** Sessions 1, 2 and 3, with 2 the last used and 3 the least */
     const setupSessions = async () => {
         const result = setup();
@@ -224,21 +239,21 @@ describe("getPreferredLocalIds", () => {
     it("lists the saved sessions, the last used first", async () => {
         const { persistence } = await setupSessions();
 
-        expect(await persistence.getPreferredLocalIds()).toEqual([2, 1, 3]);
+        expect(await persistence.listSavedLocalIds()).toEqual([2, 1, 3]);
     });
 
     it.each([
         ["puts this tab's session first", 3, [3, 2, 1]],
         ["ignores this tab's session when it's no longer saved", 9, [2, 1, 3]],
     ])("%s", async (_, tabLocalId, localIds) => {
-        const { persistence, sessionMem } = await setupSessions();
-        await sessionMem.save({
+        const { persistence, tabSessionCache } = await setupSessions();
+        await tabSessionCache.save({
             localId: tabLocalId,
             keyPassword: "kp",
             clientKey: "ck",
         });
 
-        expect(await persistence.getPreferredLocalIds()).toEqual(localIds);
+        expect(await persistence.listSavedLocalIds()).toEqual(localIds);
     });
 });
 
@@ -272,7 +287,7 @@ describe("saveSession", () => {
     };
 
     it("persists the session to the DB and memory on success", async () => {
-        const { persistence, sessionDb, sessionMem, fetch } = setup(() =>
+        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
             jsonResponse(200, {}),
         );
 
@@ -281,7 +296,7 @@ describe("saveSession", () => {
         expect(result.keyPassword).toBe("the-key-password");
         expect(result.clientKey).toBe("serialized-client-key");
         expect(await sessionDb.get(1)).toBeDefined();
-        expect(await sessionMem.get(1)).toMatchObject({
+        expect(await tabSessionCache.get(1)).toMatchObject({
             localId: 1,
             keyPassword: "the-key-password",
             clientKey: "serialized-client-key",
@@ -383,17 +398,17 @@ describe("saveSession", () => {
     });
 });
 
-describe("getSession", () => {
+describe("restoreSession", () => {
     it("returns the memory session without hitting the network", async () => {
-        const { persistence, sessionDb, sessionMem, fetch } = setup();
+        const { persistence, sessionDb, tabSessionCache, fetch } = setup();
         await sessionDb.save(makeDbDto(1));
-        await sessionMem.save({
+        await tabSessionCache.save({
             localId: 1,
             keyPassword: "kp",
             clientKey: "ck",
         });
 
-        const result = await persistence.getSession(1);
+        const result = await persistence.restoreSession(1);
 
         expect(result).toMatchObject({
             localId: 1,
@@ -405,36 +420,36 @@ describe("getSession", () => {
     });
 
     it("doesn't use the memory session once it's no longer saved", async () => {
-        const { persistence, sessionMem } = setup();
-        await sessionMem.save({
+        const { persistence, tabSessionCache } = setup();
+        await tabSessionCache.save({
             localId: 1,
             keyPassword: "kp",
             clientKey: "ck",
         });
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect((error as SessionError).code).toBe(
             SessionErrorCode.SessionNotFound,
         );
     });
 
     it("falls back to storage for a known localId and caches it in memory", async () => {
-        const { persistence, sessionDb, sessionMem } = setup(() =>
+        const { persistence, sessionDb, tabSessionCache } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         await sessionDb.save(makeDbDto(1));
 
-        const result = await persistence.getSession(1);
+        const result = await persistence.restoreSession(1);
 
         expect(result.keyPassword).toBe("decrypted-key-password");
-        // useSession stored it in memory for next time.
-        expect(await sessionMem.get(1)).toMatchObject({ localId: 1 });
+        // setActiveSession stored it in memory for next time.
+        expect(await tabSessionCache.get(1)).toMatchObject({ localId: 1 });
     });
 
     it("throws SessionNotFound when there is no session anywhere", async () => {
         const { persistence } = setup();
 
-        const error = await captureRejection(persistence.getSession(1));
+        const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(
             SessionErrorCode.SessionNotFound,
@@ -442,32 +457,32 @@ describe("getSession", () => {
     });
 });
 
-describe("signOutSession", () => {
-    it("returns 'fail' when the session is not in the DB", async () => {
+describe("removeSession", () => {
+    it("returns no user id when the session isn't saved", async () => {
         const { persistence, fetch } = setup();
 
-        expect(
-            await persistence.signOutSession({ localId: 99, type: "signOut" }),
-        ).toBe("fail");
+        expect(await persistence.removeSession(99, { revoke: true })).toBe(
+            undefined,
+        );
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it("clears local state and returns 'ok' when the server accepts a signOut", async () => {
-        const { persistence, sessionDb, sessionMem, fetch } = setup(() =>
+    it("clears local state, revokes the session and returns its user id", async () => {
+        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
             jsonResponse(200),
         );
         await sessionDb.save(makeDbDto(1));
-        await sessionMem.save({
+        await tabSessionCache.save({
             localId: 1,
             keyPassword: "kp",
             clientKey: "ck",
         });
 
-        expect(
-            await persistence.signOutSession({ localId: 1, type: "signOut" }),
-        ).toBe("ok");
+        expect(await persistence.removeSession(1, { revoke: true })).toBe(
+            "user-1",
+        );
         expect(await sessionDb.get(1)).toBeUndefined();
-        expect(await sessionMem.get(1)).toBeUndefined();
+        expect(await tabSessionCache.get(1)).toBeUndefined();
         const request = fetch.mock.calls[0]?.[0];
         expect(request?.method).toBe("DELETE");
         expect(request?.headers.get("x-pm-uid")).toBe("uid-1");
@@ -476,39 +491,36 @@ describe("signOutSession", () => {
         });
     });
 
-    it("clears local state without a network call for an unauthorized sign-out", async () => {
-        const { persistence, sessionDb, sessionMem, fetch } = setup();
+    it("clears local state without a network call without revoking, and returns the user id", async () => {
+        const { persistence, sessionDb, tabSessionCache, fetch } = setup();
         await sessionDb.save(makeDbDto(1));
-        await sessionMem.save({
+        await tabSessionCache.save({
             localId: 1,
             keyPassword: "kp",
             clientKey: "ck",
         });
 
-        expect(
-            await persistence.signOutSession({
-                localId: 1,
-                type: "unauthorized",
-            }),
-        ).toBe("ok");
+        expect(await persistence.removeSession(1, { revoke: false })).toBe(
+            "user-1",
+        );
         expect(await sessionDb.get(1)).toBeUndefined();
-        expect(await sessionMem.get(1)).toBeUndefined();
+        expect(await tabSessionCache.get(1)).toBeUndefined();
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it("returns 'ok' on a non-200 signOut response once local state is removed", async () => {
+    it("returns the user id on a non-200 revoke response once local state is removed", async () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(500));
         await sessionDb.save(makeDbDto(1));
 
         // The server revocation is best-effort; the session is already gone
         // locally, which is what consumers care about.
-        expect(
-            await persistence.signOutSession({ localId: 1, type: "signOut" }),
-        ).toBe("ok");
+        expect(await persistence.removeSession(1, { revoke: true })).toBe(
+            "user-1",
+        );
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 
-    it("returns 'ok' even when the signOut request throws", async () => {
+    it("returns the user id even when the revoke request throws", async () => {
         const { persistence, sessionDb } = setup(() =>
             Promise.reject(new Error("offline")),
         );
@@ -516,9 +528,9 @@ describe("signOutSession", () => {
 
         // A network failure on the best-effort revocation must not report the
         // sign-out as failed once local teardown has completed.
-        expect(
-            await persistence.signOutSession({ localId: 1, type: "signOut" }),
-        ).toBe("ok");
+        expect(await persistence.removeSession(1, { revoke: true })).toBe(
+            "user-1",
+        );
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 });

@@ -15,7 +15,7 @@ module.exports = {
         viaOnly: { dependencyTypesNot: ["type-only"] },
       },
     },
-    // @protontech/account's parts, see packages/account/docs/adr/0002-folders-by-part.md
+    // @protontech/account's parts, see packages/account/docs/architecture.md
     {
       name: "account-session-imports-no-other-part",
       comment:

@@ -1,33 +1,45 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
-import type { SessionsStorage } from "./sessions-storage.ts";
-import type {
-    LocalSessionResponseDto,
-    LocalSessionsResponseDto,
-} from "./interface.ts";
-import type { SessionDb, SessionDbDto } from "../session/session-db.ts";
-import { requestClientKey } from "../session/session-requests.ts";
+import type { AccountSessionsCookie } from "./account-sessions-cookie.ts";
+import { SessionDb, type SessionDbDto } from "../session/session-db.ts";
+import { fetchClientKey } from "../session/session-requests.ts";
+import type { SessionAccessTypeMask } from "../session/access-type.ts";
 
-export class SessionsClient {
+/** A signed-in session, as `auth/v4/sessions/local` lists it */
+export interface LocalSessionDto {
+    UID: string;
+    Username?: string;
+    DisplayName: string;
+    LocalID: number;
+    UserID: string;
+    PrimaryEmail?: string;
+    AccessType: SessionAccessTypeMask;
+}
+
+interface LocalSessionsResponseDto {
+    Sessions: LocalSessionDto[];
+}
+
+export class AccountSessionsClient {
     #fetch: ProtonFetch["fetch"];
-    #sessionsStorage: SessionsStorage;
+    #accountSessionsCookie: AccountSessionsCookie;
     #sessionDb: SessionDb;
     // Without local sessions there's nothing to ask the API for
-    #cache: { localIds: string; sessions: LocalSessionResponseDto[] } = {
+    #cache: { localIds: string; sessions: LocalSessionDto[] } = {
         localIds: "",
         sessions: [],
     };
 
     constructor({
         fetch,
-        sessionsStorage,
-        sessionDb,
+        accountSessionsCookie,
+        sessionDb = new SessionDb(),
     }: {
         fetch: ProtonFetch["fetch"];
-        sessionsStorage: SessionsStorage;
-        sessionDb: SessionDb;
+        accountSessionsCookie: AccountSessionsCookie;
+        sessionDb?: SessionDb;
     }) {
         this.#fetch = fetch;
-        this.#sessionsStorage = sessionsStorage;
+        this.#accountSessionsCookie = accountSessionsCookie;
         this.#sessionDb = sessionDb;
     }
 
@@ -35,20 +47,18 @@ export class SessionsClient {
      * The signed-in sessions this app knows, from its own storage or account's
      * `iaas` cookie. Asks the API again only once those change.
      */
-    async getSessions(): Promise<LocalSessionResponseDto[]> {
+    async listSessions(): Promise<LocalSessionDto[]> {
         const dbSessions = await this.#sessionDb.getAll();
         const localIds = new Set([
             ...dbSessions.map(({ data }) => data.localId),
-            ...(this.#sessionsStorage.read() ?? []).map(
-                ({ localId }) => localId,
-            ),
+            ...(this.#accountSessionsCookie.listLocalIds() ?? []),
         ]);
         const localIdsKey = [...localIds].sort((a, b) => a - b).join();
         if (localIdsKey === this.#cache.localIds) {
             return this.#cache.sessions;
         }
 
-        const networkSessions = await this.#getActiveSessionsDto();
+        const networkSessions = await this.#fetchSessions();
         if (!networkSessions) {
             return [];
         }
@@ -58,18 +68,16 @@ export class SessionsClient {
         this.#cache = { localIds: localIdsKey, sessions };
 
         const activeLocalIds = new Set(sessions.map(({ LocalID }) => LocalID));
-        this.#cleanupPotentiallyInactiveSessions(
+        this.#forgetRevokedSessions(
             dbSessions.filter(({ data }) => !activeLocalIds.has(data.localId)),
         ).catch(() => {});
 
         return sessions;
     }
 
-    async #cleanupPotentiallyInactiveSessions(
-        missingDbSessions: SessionDbDto[],
-    ) {
+    async #forgetRevokedSessions(missingDbSessions: SessionDbDto[]) {
         for (const missingDbSession of missingDbSessions) {
-            const response = await requestClientKey(
+            const response = await fetchClientKey(
                 this.#fetch,
                 missingDbSession.data.uid,
             );
@@ -83,7 +91,7 @@ export class SessionsClient {
         }
     }
 
-    async #getActiveSessionsDto() {
+    async #fetchSessions() {
         const localSessionsResponse = await this.#fetch(
             new Request(`/auth/v4/sessions/local`, { method: "get" }),
         );

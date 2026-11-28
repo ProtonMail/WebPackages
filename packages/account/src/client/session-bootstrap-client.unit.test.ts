@@ -1,15 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
     SessionBootstrapClient,
-    SessionBootstrapError,
-    type SessionBootstrapResult,
+    GetSessionError,
+    type GetSessionResult,
+    type GetSessionOptions,
 } from "./session-bootstrap-client.ts";
 import {
     SessionError,
     SessionAuthError,
     SessionErrorCode,
     type SaveSessionParams,
-    type SessionDto,
+    type Session,
     type SessionPersistence,
 } from "../session/session-persistence.ts";
 import {
@@ -21,12 +22,8 @@ import {
     type PulledFork,
 } from "../authorize/authorize-client.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
-import type { SessionsStorage } from "../account-sessions/sessions-storage.ts";
-import {
-    captureRejection,
-    makeDbDto,
-    stubSessionStorage,
-} from "../test-helpers.ts";
+import type { AccountSessionsCookie } from "../account-sessions/account-sessions-cookie.ts";
+import { captureRejection, stubSessionStorage } from "../test-helpers.ts";
 
 // The fork secret's crypto has its own tests, here only where it's kept matters
 vi.mock("../authorize/fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
@@ -46,7 +43,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function makeSessionDto(localId = 1): SessionDto {
+function makeSessionDto(localId = 1): Session {
     return {
         localId,
         uid: `uid-${localId}`,
@@ -91,37 +88,77 @@ function makeClient() {
         accountUrl: new URL("https://account.proton.me"),
     });
     const authorizeClient = {
-        getCallbackParameters: vi.fn<AuthorizeClient["getCallbackParameters"]>(
+        parseCallbackUrl: vi.fn<AuthorizeClient["parseCallbackUrl"]>(
             () => null,
         ),
         pullFork: vi.fn<AuthorizeClient["pullFork"]>(),
         setForkCookies: vi.fn<AuthorizeClient["setForkCookies"]>(),
         revokeFork: vi.fn<AuthorizeClient["revokeFork"]>(),
-        authorize: vi.fn<AuthorizeClient["authorize"]>((intent, data) =>
-            realAuthorizeClient.authorize(intent, data),
+        createAuthorizeUrl: vi.fn<AuthorizeClient["createAuthorizeUrl"]>(
+            (intent, data) =>
+                realAuthorizeClient.createAuthorizeUrl(intent, data),
         ),
     };
     const sessionPersistence = {
-        getSession: vi.fn<SessionPersistence["getSession"]>(),
-        getPreferredLocalIds: vi.fn<SessionPersistence["getPreferredLocalIds"]>(
-            () => Promise.resolve([]),
+        restoreSession: vi.fn<SessionPersistence["restoreSession"]>(),
+        listSavedLocalIds: vi.fn<SessionPersistence["listSavedLocalIds"]>(() =>
+            Promise.resolve([]),
         ),
         saveSession: vi.fn<SessionPersistence["saveSession"]>(),
-        getValidSession: vi.fn<SessionPersistence["getValidSession"]>(),
-        useSession: vi.fn<SessionPersistence["useSession"]>(),
+        checkSession: vi.fn<SessionPersistence["checkSession"]>(),
+        setActiveSession: vi.fn<SessionPersistence["setActiveSession"]>(),
         revokeSession: vi.fn<SessionPersistence["revokeSession"]>(),
     };
     // No `iaas` cookie unless a test sets one
-    const sessionsStorage = {
-        read: vi.fn<SessionsStorage["read"]>(() => undefined),
-        update: vi.fn<SessionsStorage["update"]>(),
+    const accountSessionsCookie = {
+        listLocalIds: vi.fn<AccountSessionsCookie["listLocalIds"]>(
+            () => undefined,
+        ),
+        extendLifetime: vi.fn<AccountSessionsCookie["extendLifetime"]>(),
     };
-    const client = new SessionBootstrapClient({
+    const bootstrapClient = new SessionBootstrapClient({
         authorizeClient: authorizeClient as unknown as AuthorizeClient,
         sessionPersistence: sessionPersistence as unknown as SessionPersistence,
-        sessionsStorage: sessionsStorage as unknown as SessionsStorage,
+        accountSessionsCookie:
+            accountSessionsCookie as unknown as AccountSessionsCookie,
     });
-    return { client, authorizeClient, sessionPersistence, sessionsStorage };
+    // getSession is the only way in: these take its two paths
+    const client = {
+        getSession: <T>(parameters: GetSessionOptions<T>) =>
+            bootstrapClient.getSession(parameters),
+        /** On account's callback, with a fork */
+        handleCallback: ({
+            authorizeCallbackParameters,
+            localId,
+        }: {
+            authorizeCallbackParameters: AuthorizeCallbackParameters;
+            localId?: number;
+        }) => {
+            authorizeClient.parseCallbackUrl.mockReturnValue(
+                authorizeCallbackParameters,
+            );
+            return bootstrapClient.getSession({
+                url: new URL("https://app.example/login"),
+                localId,
+            });
+        },
+        /** Anywhere else */
+        restoreOrAuthorize: <T>(parameters: {
+            localId?: number;
+            email?: string;
+            data?: T;
+        }) =>
+            bootstrapClient.getSession({
+                url: new URL("https://app.example/"),
+                ...parameters,
+            }),
+    };
+    return {
+        client,
+        authorizeClient,
+        sessionPersistence,
+        accountSessionsCookie,
+    };
 }
 
 /** The authorize state the redirect requests its fork under */
@@ -130,10 +167,10 @@ function getRedirectState(authorizeUrl: URL) {
     if (!state) {
         throw new Error("expected a state");
     }
-    return { state, authorizeState: AuthorizeState.fromKey(state) };
+    return { state, authorizeState: AuthorizeState.read(state) };
 }
 
-describe("getSessionFromCallback", () => {
+describe("handleCallback", () => {
     it("returns an authenticated result on success", async () => {
         const { client, authorizeClient, sessionPersistence } = makeClient();
         const fork = makeFork();
@@ -143,7 +180,7 @@ describe("getSessionFromCallback", () => {
         const state = new AuthorizeState({ returnTo: "/inbox" }).write();
         const authorizeCallbackParameters = makeCallbackParams(state);
 
-        const result = await client.getSessionFromCallback({
+        const result = await client.handleCallback({
             authorizeCallbackParameters,
         });
 
@@ -168,7 +205,7 @@ describe("getSessionFromCallback", () => {
         const state = new AuthorizeState(null, "fork-secret").write();
         const authorizeCallbackParameters = makeCallbackParams(state);
 
-        await client.getSessionFromCallback({
+        await client.handleCallback({
             authorizeCallbackParameters,
         });
 
@@ -188,7 +225,7 @@ describe("getSessionFromCallback", () => {
             return Promise.resolve(makeSessionDto());
         });
 
-        await client.getSessionFromCallback({
+        await client.handleCallback({
             authorizeCallbackParameters: makeCallbackParams(state),
         });
 
@@ -201,13 +238,13 @@ describe("getSessionFromCallback", () => {
         authorizeClient.pullFork.mockRejectedValue(new AuthorizeError(503, {}));
 
         await expect(
-            client.getSessionFromCallback({
+            client.handleCallback({
                 authorizeCallbackParameters: makeCallbackParams(state),
             }),
-        ).rejects.toBeInstanceOf(SessionBootstrapError);
+        ).rejects.toBeInstanceOf(GetSessionError);
 
         // A reload pulls the same fork again, which needs the fork secret
-        expect(AuthorizeState.fromKey(state).forkSecret).toBe("fork-secret");
+        expect(AuthorizeState.read(state).forkSecret).toBe("fork-secret");
     });
 
     it.each([
@@ -221,13 +258,10 @@ describe("getSessionFromCallback", () => {
             () => Promise.resolve(makeFork()),
             () =>
                 Promise.reject(
-                    new SessionAuthError(
-                        SessionErrorCode.SessionExpired,
-                        null,
-                        401,
-                        null,
-                        null,
-                    ),
+                    new SessionAuthError({
+                        code: SessionErrorCode.SessionExpired,
+                        status: 401,
+                    }),
                 ),
         ],
     ])(
@@ -242,7 +276,7 @@ describe("getSessionFromCallback", () => {
                 "previous-fork-secret",
             ).write();
 
-            const result = await client.getSessionFromCallback({
+            const result = await client.handleCallback({
                 authorizeCallbackParameters: makeCallbackParams(previousState),
             });
 
@@ -270,7 +304,7 @@ describe("getSessionFromCallback", () => {
             new AuthorizeUnprocessableError(422, {}),
         );
 
-        const result = await client.getSessionFromCallback({
+        const result = await client.handleCallback({
             authorizeCallbackParameters: makeCallbackParams(),
             localId: 4,
         });
@@ -282,50 +316,68 @@ describe("getSessionFromCallback", () => {
         expect(result.authorizeUrl.searchParams.has("t")).toBe(false);
     });
 
-    it("wraps a network AuthorizeError in a SessionBootstrapError", async () => {
+    it("wraps a network AuthorizeError in a GetSessionError", async () => {
         const { client, authorizeClient } = makeClient();
         authorizeClient.pullFork.mockRejectedValue(
             new AuthorizeError(500, { Error: "boom", Code: 500 }),
         );
 
         const error = await captureRejection(
-            client.getSessionFromCallback({
+            client.handleCallback({
                 authorizeCallbackParameters: makeCallbackParams(),
             }),
         );
 
-        expect(error).toBeInstanceOf(SessionBootstrapError);
-        expect((error as Error).name).toBe("SessionBootstrapError");
+        expect(error).toBeInstanceOf(GetSessionError);
+        expect((error as Error).name).toBe("GetSessionError");
         expect((error as Error).message).toContain("Network error (500)");
         expect((error as Error).message).toContain("boom");
         expect((error as Error).cause).toBeInstanceOf(AuthorizeError);
     });
 
-    it("rethrows errors that are neither auth nor network failures", async () => {
+    it("wraps any other error in a GetSessionError, as its cause", async () => {
         const { client, authorizeClient } = makeClient();
         const original = new Error("unexpected");
         authorizeClient.pullFork.mockRejectedValue(original);
 
         const error = await captureRejection(
-            client.getSessionFromCallback({
+            client.handleCallback({
                 authorizeCallbackParameters: makeCallbackParams(),
             }),
         );
 
-        expect(error).toBe(original);
+        expect(error).toBeInstanceOf(GetSessionError);
+        expect((error as Error).message).toBe("Couldn't get the session");
+        expect((error as Error).cause).toBe(original);
+    });
+
+    it("says when the API didn't answer", async () => {
+        const { client, authorizeClient } = makeClient();
+        authorizeClient.pullFork.mockRejectedValue(
+            new AuthorizeError(0, null, { cause: new TypeError("offline") }),
+        );
+
+        const error = await captureRejection(
+            client.handleCallback({
+                authorizeCallbackParameters: makeCallbackParams(),
+            }),
+        );
+
+        expect(error).toBeInstanceOf(GetSessionError);
+        expect((error as Error).message).toBe("Network error: no response");
     });
 
     describe("when the fork's local id already has a session", () => {
-        const setup = (existing: SessionDto | undefined) => {
+        const setup = (existing: Session | undefined) => {
             const { client, authorizeClient, sessionPersistence } =
                 makeClient();
             const fork = makeFork();
             const saved = makeSessionDto();
             authorizeClient.pullFork.mockResolvedValue(fork);
-            sessionPersistence.getValidSession.mockResolvedValue(existing);
+            sessionPersistence.checkSession.mockResolvedValue(existing);
             sessionPersistence.saveSession.mockResolvedValue(saved);
             const getSession = async () => {
-                const result = await client.getSessionFromCallback({
+                const result = await client.handleCallback({
                     authorizeCallbackParameters: makeCallbackParams(),
                 });
                 if (result.type !== "authenticated") {
@@ -343,9 +395,7 @@ describe("getSessionFromCallback", () => {
         };
 
         /** A stored session that gives what the fork would, under another UID */
-        const makeExisting = (
-            changes: Partial<SessionDto> = {},
-        ): SessionDto => ({
+        const makeExisting = (changes: Partial<Session> = {}): Session => ({
             ...makeSessionDto(),
             uid: "old-uid",
             trusted: false,
@@ -359,9 +409,9 @@ describe("getSessionFromCallback", () => {
 
             expect(await getSession()).toBe(existing);
 
-            expect(sessionPersistence.getValidSession).toHaveBeenCalledWith(1);
+            expect(sessionPersistence.checkSession).toHaveBeenCalledWith(1);
             expect(authorizeClient.revokeFork).toHaveBeenCalledWith(fork);
-            expect(sessionPersistence.useSession).toHaveBeenCalledWith(
+            expect(sessionPersistence.setActiveSession).toHaveBeenCalledWith(
                 existing,
             );
             expect(authorizeClient.setForkCookies).not.toHaveBeenCalled();
@@ -415,13 +465,10 @@ describe("getSessionFromCallback", () => {
                     authorizeClient.setForkCookies.mockRejectedValue(failure);
                 } else {
                     sessionPersistence.saveSession.mockRejectedValue(
-                        new SessionAuthError(
-                            SessionErrorCode.SessionExpired,
-                            null,
-                            401,
-                            null,
-                            null,
-                        ),
+                        new SessionAuthError({
+                            code: SessionErrorCode.SessionExpired,
+                            status: 401,
+                        }),
                     );
                 }
 
@@ -452,13 +499,13 @@ describe("getSessionFromCallback", () => {
     });
 });
 
-describe("resumeSession", () => {
+describe("restoreOrAuthorize", () => {
     it("returns an authenticated result from the persisted session", async () => {
         const { client, sessionPersistence } = makeClient();
         const session = makeSessionDto(5);
-        sessionPersistence.getSession.mockResolvedValue(session);
+        sessionPersistence.restoreSession.mockResolvedValue(session);
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             localId: 5,
             data: { foo: 1 },
         });
@@ -468,7 +515,7 @@ describe("resumeSession", () => {
         }
         expect(result.session).toBe(session);
         expect(result.data).toBeNull();
-        expect(sessionPersistence.getSession).toHaveBeenCalledWith(5);
+        expect(sessionPersistence.restoreSession).toHaveBeenCalledWith(5);
     });
 
     it.each([
@@ -477,11 +524,11 @@ describe("resumeSession", () => {
         [SessionErrorCode.Decryption, "corrupted"],
     ])("maps auth error code %i to reason '%s'", async (code, reason) => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionAuthError(code, null, 0, null, null),
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionAuthError({ code }),
         );
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             localId: 5,
             data: { foo: 1 },
         });
@@ -494,17 +541,11 @@ describe("resumeSession", () => {
 
     it("binds the fork to a fork secret kept with the authorize state data", async () => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionAuthError(
-                SessionErrorCode.SessionExpired,
-                null,
-                0,
-                null,
-                null,
-            ),
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionAuthError({ code: SessionErrorCode.SessionExpired }),
         );
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             data: { returnTo: "/inbox" },
         });
 
@@ -521,20 +562,14 @@ describe("resumeSession", () => {
 
     it("leaves the fork unbound when the fork secret can't be created", async () => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionAuthError(
-                SessionErrorCode.SessionExpired,
-                null,
-                0,
-                null,
-                null,
-            ),
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionAuthError({ code: SessionErrorCode.SessionExpired }),
         );
         vi.mocked(generateForkSecret).mockRejectedValue(
             new Error("NotSupportedError"),
         );
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             data: { returnTo: "/inbox" },
         });
 
@@ -551,17 +586,14 @@ describe("resumeSession", () => {
 
     it("uses localId for the redirect when given", async () => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionAuthError(
-                SessionErrorCode.SessionExpired,
-                makeDbDto(9),
-                0,
-                null,
-                null,
-            ),
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionAuthError({
+                code: SessionErrorCode.SessionExpired,
+                localId: 9,
+            }),
         );
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             localId: 5,
             data: null,
         });
@@ -574,18 +606,15 @@ describe("resumeSession", () => {
 
     it("uses the last used session's localId for the redirect without a localId", async () => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getPreferredLocalIds.mockResolvedValue([9]);
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionAuthError(
-                SessionErrorCode.SessionExpired,
-                makeDbDto(9),
-                0,
-                null,
-                null,
-            ),
+        sessionPersistence.listSavedLocalIds.mockResolvedValue([9]);
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionAuthError({
+                code: SessionErrorCode.SessionExpired,
+                localId: 9,
+            }),
         );
 
-        const result = await client.resumeSession({
+        const result = await client.restoreOrAuthorize({
             data: null,
         });
 
@@ -595,49 +624,48 @@ describe("resumeSession", () => {
         expect(result.authorizeUrl.searchParams.get("u")).toBe("9");
     });
 
-    it("wraps a network SessionError in a SessionBootstrapError", async () => {
+    it("wraps a network SessionError in a GetSessionError", async () => {
         const { client, sessionPersistence } = makeClient();
-        sessionPersistence.getSession.mockRejectedValue(
-            new SessionError(
-                SessionErrorCode.Network,
-                null,
-                503,
-                { Error: "down" },
-                null,
-            ),
+        sessionPersistence.restoreSession.mockRejectedValue(
+            new SessionError({
+                code: SessionErrorCode.Network,
+                status: 503,
+                json: { Error: "down" },
+            }),
         );
 
         const error = await captureRejection(
-            client.resumeSession({
+            client.restoreOrAuthorize({
                 localId: 5,
                 data: null,
             }),
         );
 
-        expect(error).toBeInstanceOf(SessionBootstrapError);
+        expect(error).toBeInstanceOf(GetSessionError);
         expect((error as Error).message).toContain("Network error (503)");
     });
 
-    it("rethrows errors that are neither auth nor network failures", async () => {
+    it("wraps any other error in a GetSessionError, as its cause", async () => {
         const { client, sessionPersistence } = makeClient();
         const original = new Error("unexpected");
-        sessionPersistence.getSession.mockRejectedValue(original);
+        sessionPersistence.restoreSession.mockRejectedValue(original);
 
         const error = await captureRejection(
-            client.resumeSession({
+            client.restoreOrAuthorize({
                 localId: 5,
                 data: null,
             }),
         );
 
-        expect(error).toBe(original);
+        expect(error).toBeInstanceOf(GetSessionError);
+        expect((error as Error).cause).toBe(original);
     });
 
     describe("instead of a session that can't be resumed", () => {
         const authError = (code: SessionErrorCode) =>
-            new SessionAuthError(code, null, 0, null, null);
+            new SessionAuthError({ code });
 
-        const getAuthorizeUrl = (result: SessionBootstrapResult<null>) => {
+        const getAuthorizeUrl = (result: GetSessionResult<null>) => {
             if (result.type !== "unauthorized") {
                 throw new Error("expected unauthorized result");
             }
@@ -649,16 +677,14 @@ describe("resumeSession", () => {
             accountLocalIds: number[] | undefined,
             storedLocalIds: number[],
         ) => {
-            const { client, sessionPersistence, sessionsStorage } =
+            const { client, sessionPersistence, accountSessionsCookie } =
                 makeClient();
             const resumable = makeSessionDto(0);
-            sessionsStorage.read.mockReturnValue(
-                accountLocalIds?.map((localId) => ({ localId })),
-            );
-            sessionPersistence.getPreferredLocalIds.mockResolvedValue(
+            accountSessionsCookie.listLocalIds.mockReturnValue(accountLocalIds);
+            sessionPersistence.listSavedLocalIds.mockResolvedValue(
                 storedLocalIds,
             );
-            sessionPersistence.getSession.mockImplementation((localId) =>
+            sessionPersistence.restoreSession.mockImplementation((localId) =>
                 localId === 0
                     ? Promise.resolve(resumable)
                     : Promise.reject(
@@ -666,7 +692,7 @@ describe("resumeSession", () => {
                       ),
             );
             const getRequestedLocalIds = () =>
-                sessionPersistence.getSession.mock.calls.map(
+                sessionPersistence.restoreSession.mock.calls.map(
                     ([localId]) => localId,
                 );
             return {
@@ -690,13 +716,14 @@ describe("resumeSession", () => {
                     resumable,
                     getRequestedLocalIds,
                 } = setup([0], [0]);
-                sessionPersistence.getSession.mockImplementation((localId) =>
-                    localId === 0
-                        ? Promise.resolve(resumable)
-                        : Promise.reject(authError(code)),
+                sessionPersistence.restoreSession.mockImplementation(
+                    (localId) =>
+                        localId === 0
+                            ? Promise.resolve(resumable)
+                            : Promise.reject(authError(code)),
                 );
 
-                const result = await client.resumeSession({
+                const result = await client.restoreOrAuthorize({
                     localId: 2,
                     data: null,
                 });
@@ -717,7 +744,7 @@ describe("resumeSession", () => {
                 [1, 4, 0],
             );
 
-            const result = await client.resumeSession({
+            const result = await client.restoreOrAuthorize({
                 localId: 2,
                 data: null,
             });
@@ -744,7 +771,7 @@ describe("resumeSession", () => {
                 );
 
                 const url = getAuthorizeUrl(
-                    await client.resumeSession({
+                    await client.restoreOrAuthorize({
                         localId: 2,
                         data: null,
                     }),
@@ -760,7 +787,7 @@ describe("resumeSession", () => {
                 [0, 1],
                 [0, 1],
             );
-            sessionPersistence.getSession.mockImplementation((localId) =>
+            sessionPersistence.restoreSession.mockImplementation((localId) =>
                 Promise.reject(
                     authError(
                         localId === 2
@@ -771,7 +798,7 @@ describe("resumeSession", () => {
             );
 
             const url = getAuthorizeUrl(
-                await client.resumeSession({ localId: 2, data: null }),
+                await client.restoreOrAuthorize({ localId: 2, data: null }),
             );
 
             expect(url.searchParams.get("u")).toBe("2");
@@ -784,12 +811,12 @@ describe("resumeSession", () => {
                 [0],
                 [0],
             );
-            sessionPersistence.getSession.mockRejectedValue(
+            sessionPersistence.restoreSession.mockRejectedValue(
                 authError(SessionErrorCode.SessionNotFound),
             );
 
             const url = getAuthorizeUrl(
-                await client.resumeSession({
+                await client.restoreOrAuthorize({
                     localId: 2,
                     email: "user@proton.me",
                     data: null,
@@ -803,20 +830,18 @@ describe("resumeSession", () => {
 
         describe("without a local id", () => {
             const expired = (localId: number) =>
-                new SessionAuthError(
-                    SessionErrorCode.SessionExpired,
-                    makeDbDto(localId),
-                    401,
-                    null,
-                    null,
-                );
+                new SessionAuthError({
+                    code: SessionErrorCode.SessionExpired,
+                    localId: localId,
+                    status: 401,
+                });
 
             /** The last used session, 5, is gone. Session 0 can be resumed. */
             const setupLastUsedGone = (
                 accountLocalIds: number[] | undefined,
             ) => {
                 const setupResult = setup(accountLocalIds, [5, 0]);
-                setupResult.sessionPersistence.getSession.mockImplementation(
+                setupResult.sessionPersistence.restoreSession.mockImplementation(
                     (localId) =>
                         localId === 0
                             ? Promise.resolve(setupResult.resumable)
@@ -834,7 +859,9 @@ describe("resumeSession", () => {
                     const { client, resumable, getRequestedLocalIds } =
                         setupLastUsedGone(accountLocalIds);
 
-                    const result = await client.resumeSession({ data: null });
+                    const result = await client.restoreOrAuthorize({
+                        data: null,
+                    });
 
                     expect(result).toEqual({
                         type: "authenticated",
@@ -848,7 +875,7 @@ describe("resumeSession", () => {
             it("skips the stored sessions account doesn't list", async () => {
                 const { client, getRequestedLocalIds } = setupLastUsedGone([0]);
 
-                const result = await client.resumeSession({ data: null });
+                const result = await client.restoreOrAuthorize({ data: null });
 
                 expect(result.type).toBe("authenticated");
                 expect(getRequestedLocalIds()).toEqual([0]);
@@ -857,12 +884,12 @@ describe("resumeSession", () => {
             it("sends the user to account for the last used session when none can be resumed", async () => {
                 const { client, sessionPersistence, getRequestedLocalIds } =
                     setupLastUsedGone([0, 5]);
-                sessionPersistence.getSession.mockImplementation((localId) =>
-                    Promise.reject(expired(localId)),
+                sessionPersistence.restoreSession.mockImplementation(
+                    (localId) => Promise.reject(expired(localId)),
                 );
 
                 const url = getAuthorizeUrl(
-                    await client.resumeSession({ data: null }),
+                    await client.restoreOrAuthorize({ data: null }),
                 );
 
                 expect(url.searchParams.get("u")).toBe("5");
@@ -874,7 +901,7 @@ describe("resumeSession", () => {
                 const { client, getRequestedLocalIds } = setup([0], []);
 
                 const url = getAuthorizeUrl(
-                    await client.resumeSession({ data: null }),
+                    await client.restoreOrAuthorize({ data: null }),
                 );
 
                 expect(url.searchParams.has("u")).toBe(false);
@@ -891,23 +918,21 @@ describe("resumeSession", () => {
             async (_, failingLocalId, requestedLocalIds) => {
                 const { client, sessionPersistence, getRequestedLocalIds } =
                     setup([0, 1], [1, 0]);
-                sessionPersistence.getSession.mockImplementation((localId) =>
-                    Promise.reject(
-                        localId === failingLocalId
-                            ? new SessionError(
-                                  SessionErrorCode.Network,
-                                  null,
-                                  503,
-                                  null,
-                                  null,
-                              )
-                            : authError(SessionErrorCode.SessionNotFound),
-                    ),
+                sessionPersistence.restoreSession.mockImplementation(
+                    (localId) =>
+                        Promise.reject(
+                            localId === failingLocalId
+                                ? new SessionError({
+                                      code: SessionErrorCode.Network,
+                                      status: 503,
+                                  })
+                                : authError(SessionErrorCode.SessionNotFound),
+                        ),
                 );
 
                 await expect(
-                    client.resumeSession({ localId: 2, data: null }),
-                ).rejects.toBeInstanceOf(SessionBootstrapError);
+                    client.restoreOrAuthorize({ localId: 2, data: null }),
+                ).rejects.toBeInstanceOf(GetSessionError);
                 expect(getRequestedLocalIds()).toEqual(requestedLocalIds);
             },
         );
@@ -916,9 +941,13 @@ describe("resumeSession", () => {
 
 describe("getSession", () => {
     it("routes to the callback flow when the URL has callback params", async () => {
-        const { client, authorizeClient, sessionPersistence, sessionsStorage } =
-            makeClient();
-        authorizeClient.getCallbackParameters.mockReturnValue(
+        const {
+            client,
+            authorizeClient,
+            sessionPersistence,
+            accountSessionsCookie,
+        } = makeClient();
+        authorizeClient.parseCallbackUrl.mockReturnValue(
             makeCallbackParams("state-key"),
         );
         authorizeClient.pullFork.mockResolvedValue(makeFork());
@@ -931,9 +960,9 @@ describe("getSession", () => {
 
         expect(result.type).toBe("authenticated");
         expect(authorizeClient.pullFork).toHaveBeenCalled();
-        expect(sessionPersistence.getSession).not.toHaveBeenCalled();
+        expect(sessionPersistence.restoreSession).not.toHaveBeenCalled();
         // Extends the iaas cookie's lifetime
-        expect(sessionsStorage.update).toHaveBeenCalledTimes(1);
+        expect(accountSessionsCookie.extendLifetime).toHaveBeenCalledTimes(1);
     });
 
     describe("called again while running", () => {
@@ -943,7 +972,7 @@ describe("getSession", () => {
         const setupPendingPull = () => {
             const { client, authorizeClient, sessionPersistence } =
                 makeClient();
-            authorizeClient.getCallbackParameters.mockReturnValue(
+            authorizeClient.parseCallbackUrl.mockReturnValue(
                 makeCallbackParams(),
             );
             let pull = () => {};
@@ -986,7 +1015,7 @@ describe("getSession", () => {
 
         it("shares a failure too, then makes a new call", async () => {
             const { client, authorizeClient } = makeClient();
-            authorizeClient.getCallbackParameters.mockReturnValue(
+            authorizeClient.parseCallbackUrl.mockReturnValue(
                 makeCallbackParams(),
             );
             authorizeClient.pullFork.mockRejectedValue(new Error("unexpected"));
@@ -1008,7 +1037,7 @@ describe("getSession", () => {
 
         it("doesn't share calls for other sessions", async () => {
             const { client, sessionPersistence } = makeClient();
-            sessionPersistence.getSession.mockImplementation((localId) =>
+            sessionPersistence.restoreSession.mockImplementation((localId) =>
                 Promise.resolve(makeSessionDto(localId)),
             );
             const url = new URL("https://app.example/");
@@ -1029,8 +1058,9 @@ describe("getSession", () => {
     });
 
     it("sends the user to account for an email without a local id, not to the last used session", async () => {
-        const { client, sessionPersistence, sessionsStorage } = makeClient();
-        sessionPersistence.getSession.mockResolvedValue(makeSessionDto(7));
+        const { client, sessionPersistence, accountSessionsCookie } =
+            makeClient();
+        sessionPersistence.restoreSession.mockResolvedValue(makeSessionDto(7));
 
         const result = await client.getSession({
             url: new URL("https://app.example/?email=user%40proton.me"),
@@ -1045,15 +1075,19 @@ describe("getSession", () => {
             "user@proton.me",
         );
         expect(result.authorizeUrl.searchParams.has("u")).toBe(false);
-        expect(sessionPersistence.getSession).not.toHaveBeenCalled();
-        expect(sessionsStorage.update).not.toHaveBeenCalled();
+        expect(sessionPersistence.restoreSession).not.toHaveBeenCalled();
+        expect(accountSessionsCookie.extendLifetime).not.toHaveBeenCalled();
     });
 
     it("routes to the storage flow when there are no callback params", async () => {
-        const { client, authorizeClient, sessionPersistence, sessionsStorage } =
-            makeClient();
-        authorizeClient.getCallbackParameters.mockReturnValue(null);
-        sessionPersistence.getSession.mockResolvedValue(makeSessionDto(7));
+        const {
+            client,
+            authorizeClient,
+            sessionPersistence,
+            accountSessionsCookie,
+        } = makeClient();
+        authorizeClient.parseCallbackUrl.mockReturnValue(null);
+        sessionPersistence.restoreSession.mockResolvedValue(makeSessionDto(7));
 
         const result = await client.getSession({
             url: new URL("https://app.example/"),
@@ -1063,7 +1097,7 @@ describe("getSession", () => {
 
         expect(result.type).toBe("authenticated");
         expect(authorizeClient.pullFork).not.toHaveBeenCalled();
-        expect(sessionPersistence.getSession).toHaveBeenCalledWith(7);
-        expect(sessionsStorage.update).toHaveBeenCalledTimes(1);
+        expect(sessionPersistence.restoreSession).toHaveBeenCalledWith(7);
+        expect(accountSessionsCookie.extendLifetime).toHaveBeenCalledTimes(1);
     });
 });

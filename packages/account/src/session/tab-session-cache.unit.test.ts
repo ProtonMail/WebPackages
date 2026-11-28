@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { SessionMem } from "./session-mem.ts";
+import { TabSessionCache } from "./tab-session-cache.ts";
 
 const getStore = () => {
     const map = new Map<string, string>();
@@ -11,7 +11,7 @@ const getStore = () => {
             map.set(key, value);
         },
         // eslint-disable-next-line @typescript-eslint/require-await
-        clearItem: vi.fn(async (key: string) => {
+        removeItem: vi.fn(async (key: string) => {
             map.delete(key);
         }),
     };
@@ -21,28 +21,28 @@ function makeDto(localId: number, keyPassword = "kp", clientKey = "ck") {
     return { localId, keyPassword, clientKey };
 }
 
-describe("SessionMem.get", () => {
+describe("TabSessionCache.get", () => {
     it("returns undefined when storage is empty", async () => {
-        const mem = new SessionMem(getStore());
+        const mem = new TabSessionCache(getStore());
         expect(await mem.get(1)).toBeUndefined();
     });
 
     it("returns the session when localId matches", async () => {
-        const mem = new SessionMem(getStore());
+        const mem = new TabSessionCache(getStore());
         const dto = makeDto(1);
         await mem.save(dto);
         expect(await mem.get(1)).toEqual(dto);
     });
 
     it("returns the session when localId is undefined", async () => {
-        const mem = new SessionMem(getStore());
+        const mem = new TabSessionCache(getStore());
         const dto = makeDto(1);
         await mem.save(dto);
         expect(await mem.get(undefined)).toEqual(dto);
     });
 
     it("returns undefined when localId does not match the stored session", async () => {
-        const mem = new SessionMem(getStore());
+        const mem = new TabSessionCache(getStore());
         await mem.save(makeDto(1));
         expect(await mem.get(99)).toBeUndefined();
     });
@@ -50,22 +50,22 @@ describe("SessionMem.get", () => {
     it("returns undefined when the stored value is not valid JSON", async () => {
         const store = getStore();
         await store.setItem("session", "not-json{{{");
-        const mem = new SessionMem(store);
+        const mem = new TabSessionCache(store);
         expect(await mem.get(undefined)).toBeUndefined();
     });
 
-    it("calls clearItem to evict corrupted data", async () => {
+    it("calls removeItem to evict corrupted data", async () => {
         const store = getStore();
         await store.setItem("session", "not-json{{{");
-        const mem = new SessionMem(store);
+        const mem = new TabSessionCache(store);
         await mem.get(undefined);
-        expect(store.clearItem).toHaveBeenCalledWith("session");
+        expect(store.removeItem).toHaveBeenCalledWith("session");
     });
 });
 
-describe("SessionMem.save", () => {
+describe("TabSessionCache.save", () => {
     it("overwrites the previous session", async () => {
-        const mem = new SessionMem(getStore());
+        const mem = new TabSessionCache(getStore());
         await mem.save(makeDto(1, "old-kp", "old-ck"));
         const next = makeDto(2, "new-kp", "new-ck");
         await mem.save(next);

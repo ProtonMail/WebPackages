@@ -1,7 +1,7 @@
 import { parseErrorBody } from "@protontech/fetch/errors.ts";
 import {
     type SessionPersistence,
-    type SessionDto,
+    type Session,
     SessionAuthError,
     SessionErrorCode,
     SessionError,
@@ -15,31 +15,34 @@ import {
     AuthorizeUnprocessableError,
     AuthorizeError,
 } from "../authorize/authorize-client.ts";
-import type { SessionsStorage } from "../account-sessions/sessions-storage.ts";
+import type { AccountSessionsCookie } from "../account-sessions/account-sessions-cookie.ts";
 
-export class SessionBootstrapError extends Error {
+/** What `getSession` rejects with, the error it couldn't handle as its cause */
+export class GetSessionError extends Error {
     private constructor(message: string, cause: unknown) {
         super(message, { cause });
-        this.name = "SessionBootstrapError";
+        this.name = "GetSessionError";
     }
 
-    static from(error: unknown): SessionBootstrapError {
+    static from(error: unknown): GetSessionError {
         if (
             (error instanceof SessionError &&
                 error.code === SessionErrorCode.Network) ||
             error instanceof AuthorizeError
         ) {
+            if (error.status === 0) {
+                return new GetSessionError("Network error: no response", error);
+            }
             const description = parseErrorBody(error.json).message;
             const message = `Network error (${error.status})${description ? `\n${description}` : ""}`;
-            return new SessionBootstrapError(message, error);
+            return new GetSessionError(message, error);
         }
-
-        throw error;
+        return new GetSessionError("Couldn't get the session", error);
     }
 }
-export interface SessionBootstrapSuccessResult<T> {
+export interface AuthenticatedResult<T> {
     type: "authenticated";
-    session: SessionDto;
+    session: Session;
     /**
      * What `getSession` was given when it requested the fork, if this session
      * comes from one
@@ -47,16 +50,15 @@ export interface SessionBootstrapSuccessResult<T> {
     data: T | null;
 }
 
-export interface SessionBootstrapErrorResult {
+export interface UnauthorizedResult {
     type: "unauthorized";
     /** Where to send the user to get a session: navigate to it in this tab */
     authorizeUrl: URL;
 }
 
-export type SessionBootstrapResult<T> =
-    SessionBootstrapSuccessResult<T> | SessionBootstrapErrorResult;
+export type GetSessionResult<T> = AuthenticatedResult<T> | UnauthorizedResult;
 
-export interface SessionBootstrapParameters<T> {
+export interface GetSessionOptions<T> {
     url: URL;
     /** The session to get, e.g. from the URL. The last used one otherwise. */
     localId?: number;
@@ -70,7 +72,7 @@ export interface SessionBootstrapParameters<T> {
      * Kept in this tab if the user has to go through account, and returned
      * with the session once back
      */
-    data: T;
+    data?: T;
 }
 
 const getResumeReason = (code: SessionErrorCode): ResumeIntent["reason"] => {
@@ -85,7 +87,7 @@ const getResumeReason = (code: SessionErrorCode): ResumeIntent["reason"] => {
 };
 
 /** Whether `existing` gives what the fork would: the fork adds nothing */
-const isSameSession = (existing: SessionDto, { session }: PulledFork) =>
+const isSameSession = (existing: Session, { session }: PulledFork) =>
     existing.userId === session.userId &&
     existing.accessTypeMask === session.accessTypeMask &&
     existing.persistent === session.persistent &&
@@ -95,25 +97,22 @@ const isSameSession = (existing: SessionDto, { session }: PulledFork) =>
 export class SessionBootstrapClient {
     #authorizeClient: AuthorizeClient;
     #sessionPersistence: SessionPersistence;
-    #sessionsStorage: SessionsStorage;
-    #pendingSessions = new Map<
-        string,
-        Promise<SessionBootstrapResult<unknown>>
-    >();
+    #accountSessionsCookie: AccountSessionsCookie;
+    #pendingSessions = new Map<string, Promise<GetSessionResult<unknown>>>();
 
     constructor({
         authorizeClient,
         sessionPersistence,
-        sessionsStorage,
+        accountSessionsCookie,
     }: {
         authorizeClient: AuthorizeClient;
         sessionPersistence: SessionPersistence;
         /** Reads the local ids of the sessions account has */
-        sessionsStorage: SessionsStorage;
+        accountSessionsCookie: AccountSessionsCookie;
     }) {
         this.#authorizeClient = authorizeClient;
         this.#sessionPersistence = sessionPersistence;
-        this.#sessionsStorage = sessionsStorage;
+        this.#accountSessionsCookie = accountSessionsCookie;
     }
 
     /**
@@ -124,13 +123,13 @@ export class SessionBootstrapClient {
      * change, it's revoked and replaced. Either way, neither stays alive on the
      * server once this app forgets it.
      */
-    async #getForkedSession(fork: PulledFork): Promise<SessionDto> {
-        const existing = await this.#sessionPersistence.getValidSession(
+    async #adoptFork(fork: PulledFork): Promise<Session> {
+        const existing = await this.#sessionPersistence.checkSession(
             fork.session.localId,
         );
         if (existing && isSameSession(existing, fork)) {
             await this.#authorizeClient.revokeFork(fork);
-            await this.#sessionPersistence.useSession(existing);
+            await this.#sessionPersistence.setActiveSession(existing);
             return existing;
         }
         try {
@@ -144,21 +143,21 @@ export class SessionBootstrapClient {
         }
     }
 
-    async getSessionFromCallback<T>({
+    async #handleCallback<T>({
         authorizeCallbackParameters,
         localId,
     }: {
         authorizeCallbackParameters: AuthorizeCallbackParameters;
         localId?: number;
-    }): Promise<SessionBootstrapResult<T>> {
+    }): Promise<GetSessionResult<T>> {
         const { state } = authorizeCallbackParameters.dto;
-        const authorizeState = AuthorizeState.fromKey<T>(state);
+        const authorizeState = AuthorizeState.read<T>(state);
         try {
             const fork = await this.#authorizeClient.pullFork(
                 authorizeCallbackParameters,
                 authorizeState.forkSecret,
             );
-            const session = await this.#getForkedSession(fork);
+            const session = await this.#adoptFork(fork);
             // Kept until now: after a transient error the fork can still be
             // pulled on reload, with the fork secret
             AuthorizeState.remove(state);
@@ -173,14 +172,15 @@ export class SessionBootstrapClient {
                 error instanceof SessionAuthError
             ) {
                 // The new fork gets its own state, carrying the data over
-                const authorizeUrl = await this.#authorizeClient.authorize(
-                    { type: "resume", localId },
-                    authorizeState.data,
-                );
+                const authorizeUrl =
+                    await this.#authorizeClient.createAuthorizeUrl(
+                        { type: "resume", localId },
+                        authorizeState.data,
+                    );
                 AuthorizeState.remove(state);
                 return { type: "unauthorized", authorizeUrl };
             }
-            throw SessionBootstrapError.from(error);
+            throw GetSessionError.from(error);
         }
     }
 
@@ -191,19 +191,17 @@ export class SessionBootstrapClient {
      * that it's never a session account no longer has. If none can be resumed,
      * account is asked for the first one that failed.
      */
-    async #resumeSessionWithFallback(
+    async #restoreFirstWorkingSession(
         localId: number | undefined,
-    ): Promise<SessionDto> {
-        const accountLocalIds = this.#sessionsStorage
-            .read()
-            ?.map((session) => session.localId);
+    ): Promise<Session> {
+        const accountLocalIds = this.#accountSessionsCookie.listLocalIds();
         // Without the cookie it's not known which sessions account has
         const accountHas = (id: number) =>
             !accountLocalIds || accountLocalIds.includes(id);
         let firstError: SessionAuthError | undefined;
         if (localId !== undefined) {
             try {
-                return await this.#sessionPersistence.getSession(localId);
+                return await this.#sessionPersistence.restoreSession(localId);
             } catch (error) {
                 if (
                     !(error instanceof SessionAuthError) ||
@@ -215,10 +213,12 @@ export class SessionBootstrapClient {
             }
         }
         const storedLocalIds =
-            await this.#sessionPersistence.getPreferredLocalIds();
+            await this.#sessionPersistence.listSavedLocalIds();
         for (const storedLocalId of storedLocalIds.filter(accountHas)) {
             try {
-                return await this.#sessionPersistence.getSession(storedLocalId);
+                return await this.#sessionPersistence.restoreSession(
+                    storedLocalId,
+                );
             } catch (error) {
                 if (!(error instanceof SessionAuthError)) {
                     throw error;
@@ -228,50 +228,45 @@ export class SessionBootstrapClient {
         }
         throw (
             firstError ??
-            new SessionAuthError(
-                SessionErrorCode.SessionNotFound,
-                null,
-                0,
-                null,
-                null,
-            )
+            new SessionAuthError({ code: SessionErrorCode.SessionNotFound })
         );
     }
 
-    async resumeSession<T>({
+    async #restoreOrAuthorize<T>({
         localId,
         email,
         data,
     }: {
         localId?: number;
         email?: string;
-        data: T;
-    }): Promise<SessionBootstrapResult<T>> {
+        data?: T;
+    }): Promise<GetSessionResult<T>> {
         // The last used session may be another account
         if (localId === undefined && email !== undefined) {
-            const authorizeUrl = await this.#authorizeClient.authorize(
+            const authorizeUrl = await this.#authorizeClient.createAuthorizeUrl(
                 { type: "resume", email },
                 data,
             );
             return { type: "unauthorized", authorizeUrl };
         }
         try {
-            const session = await this.#resumeSessionWithFallback(localId);
+            const session = await this.#restoreFirstWorkingSession(localId);
             return { type: "authenticated", session, data: null };
         } catch (error: unknown) {
             if (error instanceof SessionAuthError) {
-                const authorizeUrl = await this.#authorizeClient.authorize(
-                    {
-                        type: "resume",
-                        localId: localId ?? error.sessionDbDto?.data.localId,
-                        reason: getResumeReason(error.code),
-                        email,
-                    },
-                    data,
-                );
+                const authorizeUrl =
+                    await this.#authorizeClient.createAuthorizeUrl(
+                        {
+                            type: "resume",
+                            localId: localId ?? error.localId,
+                            reason: getResumeReason(error.code),
+                            email,
+                        },
+                        data,
+                    );
                 return { type: "unauthorized", authorizeUrl };
             }
-            throw SessionBootstrapError.from(error);
+            throw GetSessionError.from(error);
         }
     }
 
@@ -281,9 +276,9 @@ export class SessionBootstrapClient {
      * effect under StrictMode, would fail its pull and send the user to
      * account.
      */
-    getSession<T>(
-        parameters: SessionBootstrapParameters<T>,
-    ): Promise<SessionBootstrapResult<T>> {
+    getSession<T = null>(
+        parameters: GetSessionOptions<T>,
+    ): Promise<GetSessionResult<T>> {
         const { url, localId, email } = parameters;
         const key = JSON.stringify([url.href, localId, email]);
         let pending = this.#pendingSessions.get(key);
@@ -294,7 +289,7 @@ export class SessionBootstrapClient {
             this.#pendingSessions.set(key, pending);
         }
         // The same app code made both calls, with the same data type
-        return pending as Promise<SessionBootstrapResult<T>>;
+        return pending as Promise<GetSessionResult<T>>;
     }
 
     async #getSession<T>({
@@ -302,19 +297,19 @@ export class SessionBootstrapClient {
         localId,
         email,
         data,
-    }: SessionBootstrapParameters<T>): Promise<SessionBootstrapResult<T>> {
+    }: GetSessionOptions<T>): Promise<GetSessionResult<T>> {
         const authorizeCallbackParameters =
-            this.#authorizeClient.getCallbackParameters(url);
+            this.#authorizeClient.parseCallbackUrl(url);
 
-        const result: SessionBootstrapResult<T> = authorizeCallbackParameters
-            ? await this.getSessionFromCallback({
+        const result: GetSessionResult<T> = authorizeCallbackParameters
+            ? await this.#handleCallback({
                   authorizeCallbackParameters,
                   localId,
               })
-            : await this.resumeSession({ localId, email, data });
+            : await this.#restoreOrAuthorize({ localId, email, data });
         if (result.type === "authenticated") {
             // Browsers such as Safari and Brave cap cookie lifetimes
-            this.#sessionsStorage.update();
+            this.#accountSessionsCookie.extendLifetime();
         }
         return result;
     }

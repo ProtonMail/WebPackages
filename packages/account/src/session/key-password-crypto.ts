@@ -1,6 +1,6 @@
 import { decryptData, encryptData } from "@protontech/crypto/subtle/aesGcm.ts";
 
-export const encryptBlob = async (key: CryptoKey, data: string) => {
+export const encryptKeyPassword = async (key: CryptoKey, data: string) => {
     return encryptData(
         key,
         new TextEncoder().encode(data),
@@ -8,7 +8,7 @@ export const encryptBlob = async (key: CryptoKey, data: string) => {
     );
 };
 
-export const decryptBlob = async (
+export const decryptKeyPassword = async (
     key: CryptoKey,
     blob: Uint8Array<ArrayBuffer>,
 ) => {

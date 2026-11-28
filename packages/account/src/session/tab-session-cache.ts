@@ -2,9 +2,9 @@
  * This tab's session, which survives a reload but isn't written to disk: see
  * secure-session-storage.ts for how.
  */
-import { getItem, setItem, clearItem } from "./secure-session-storage.ts";
+import { getItem, setItem, removeItem } from "./secure-session-storage.ts";
 
-export interface SessionMemDto {
+export interface TabSessionDto {
     localId: number;
     keyPassword: string;
     clientKey: string;
@@ -12,36 +12,36 @@ export interface SessionMemDto {
 interface Store {
     setItem: typeof setItem;
     getItem: typeof getItem;
-    clearItem: typeof clearItem;
+    removeItem: typeof removeItem;
 }
 
 const storageKey = "session";
 
-export class SessionMem {
+export class TabSessionCache {
     #store: Store;
 
     constructor(
         store: Store = {
             setItem,
             getItem,
-            clearItem,
+            removeItem,
         },
     ) {
         this.#store = store;
     }
 
     async clear() {
-        await this.#store.clearItem(storageKey).catch(() => {});
+        await this.#store.removeItem(storageKey).catch(() => {});
     }
 
-    async get(localId: number | undefined): Promise<SessionMemDto | undefined> {
+    async get(localId: number | undefined): Promise<TabSessionDto | undefined> {
         try {
             const data = await this.#store.getItem(storageKey);
             if (!data) {
                 return undefined;
             }
-            const parsedValue = JSON.parse(data) as SessionMemDto;
-            const result: SessionMemDto = {
+            const parsedValue = JSON.parse(data) as TabSessionDto;
+            const result: TabSessionDto = {
                 localId: parsedValue.localId,
                 keyPassword: parsedValue.keyPassword,
                 clientKey: parsedValue.clientKey,
@@ -56,7 +56,7 @@ export class SessionMem {
         }
     }
 
-    async save(data: SessionMemDto) {
+    async save(data: TabSessionDto) {
         await this.#store.setItem(storageKey, JSON.stringify(data));
     }
 }

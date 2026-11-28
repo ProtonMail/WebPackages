@@ -3,11 +3,11 @@ import {
     getLocalIdBasename,
     getLocalIdFromPathname,
     getPathnameWithoutLocalId,
-    getValidLocalId,
+    parseLocalId,
     LocalIdUrl,
 } from "./local-id.ts";
 
-describe("getValidLocalId", () => {
+describe("parseLocalId", () => {
     it.each([
         ["0", 0],
         ["12", 12],
@@ -20,7 +20,7 @@ describe("getValidLocalId", () => {
         ["", undefined],
         [undefined, undefined],
     ])("reads %o as %o", (value, localId) => {
-        expect(getValidLocalId(value)).toBe(localId);
+        expect(parseLocalId(value)).toBe(localId);
     });
 });
 

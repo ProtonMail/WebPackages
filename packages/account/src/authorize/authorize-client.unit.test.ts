@@ -30,8 +30,8 @@ import {
 vi.mock("./fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
 // The payload's crypto has its own tests, here only what the pull returns matters
 vi.mock("@protontech/crypto/subtle/aesGcm.ts", () => ({ importKey: vi.fn() }));
-vi.mock("./authorize-payload-crypto.ts", () => ({
-    decryptPayload: vi.fn(() =>
+vi.mock("./fork-payload-crypto.ts", () => ({
+    decryptForkPayload: vi.fn(() =>
         Promise.resolve({ keyPassword: "key-password" }),
     ),
 }));
@@ -61,7 +61,7 @@ describe("AuthorizeState", () => {
         // 32 random bytes, base64url encoded
         expect(key).toMatch(/^[\w-]{43}$/);
         expect([...storage.keys()]).toEqual([`authorize-state-${key}`]);
-        expect(AuthorizeState.fromKey(key)).toEqual(
+        expect(AuthorizeState.read(key)).toEqual(
             new AuthorizeState({ returnTo: "/inbox" }, "fork-secret"),
         );
     });
@@ -69,7 +69,7 @@ describe("AuthorizeState", () => {
     it("keeps the data of an unbound fork", () => {
         const key = new AuthorizeState({ returnTo: "/inbox" }).write();
 
-        expect(AuthorizeState.fromKey(key)).toEqual(
+        expect(AuthorizeState.read(key)).toEqual(
             new AuthorizeState({ returnTo: "/inbox" }, undefined),
         );
     });
@@ -88,19 +88,19 @@ describe("AuthorizeState", () => {
         const key = new AuthorizeState(null, "fork-secret").write();
         const otherKey = new AuthorizeState(null, "other-fork-secret").write();
 
-        AuthorizeState.fromKey(key);
+        AuthorizeState.read(key);
         expect(storage.size).toBe(2);
 
         AuthorizeState.remove(key);
         expect([...storage.keys()]).toEqual([`authorize-state-${otherKey}`]);
-        expect(AuthorizeState.fromKey(key)).toEqual(new AuthorizeState(null));
+        expect(AuthorizeState.read(key)).toEqual(new AuthorizeState(null));
     });
 
     it("ignores states kept before fork secrets", () => {
         // The bare data, from a sign-in in progress when the app was updated
         storage.set("authorize-old-key", JSON.stringify({ data: "/inbox" }));
 
-        expect(AuthorizeState.fromKey("old-key")).toEqual(
+        expect(AuthorizeState.read("old-key")).toEqual(
             new AuthorizeState(null),
         );
     });
@@ -108,7 +108,7 @@ describe("AuthorizeState", () => {
     it("restores nothing from a corrupted state", () => {
         storage.set("authorize-state-state-key", "{");
 
-        expect(AuthorizeState.fromKey("state-key")).toEqual(
+        expect(AuthorizeState.read("state-key")).toEqual(
             new AuthorizeState(null),
         );
     });
@@ -116,7 +116,7 @@ describe("AuthorizeState", () => {
     it("restores nothing without sessionStorage", () => {
         vi.stubGlobal("sessionStorage", undefined);
 
-        expect(AuthorizeState.fromKey("state-key")).toEqual(
+        expect(AuthorizeState.read("state-key")).toEqual(
             new AuthorizeState(null),
         );
         expect(() => AuthorizeState.remove("state-key")).not.toThrow();
@@ -160,9 +160,9 @@ const makeAuthorizeClient = (
         redirectUrl: new URL("https://calendar.proton.me/"),
     });
 
-describe("AuthorizeClient.authorize", () => {
+describe("AuthorizeClient.createAuthorizeUrl", () => {
     it("requests the fork at account, bound to a fork secret kept with the data", async () => {
-        const url = await makeAuthorizeClient().authorize(
+        const url = await makeAuthorizeClient().createAuthorizeUrl(
             { type: "switch" },
             { returnTo: "/inbox" },
         );
@@ -176,7 +176,7 @@ describe("AuthorizeClient.authorize", () => {
         expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         const state = url.searchParams.get("state");
         expect(state).toMatch(/^[\w-]{43}$/);
-        expect(AuthorizeState.fromKey(state ?? "")).toEqual(
+        expect(AuthorizeState.read(state ?? "")).toEqual(
             new AuthorizeState({ returnTo: "/inbox" }, "fork-secret"),
         );
     });
@@ -185,10 +185,10 @@ describe("AuthorizeClient.authorize", () => {
         const authorizeClient = makeAuthorizeClient();
         const states = [
             (
-                await authorizeClient.authorize({ type: "switch" })
+                await authorizeClient.createAuthorizeUrl({ type: "switch" })
             ).searchParams.get("state"),
             (
-                await authorizeClient.authorize({ type: "switch" })
+                await authorizeClient.createAuthorizeUrl({ type: "switch" })
             ).searchParams.get("state"),
         ];
 
@@ -197,7 +197,7 @@ describe("AuthorizeClient.authorize", () => {
             `authorize-state-${states[0]}`,
             `authorize-state-${states[1]}`,
         ]);
-        expect(AuthorizeState.fromKey(states[0] ?? "")).toEqual(
+        expect(AuthorizeState.read(states[0] ?? "")).toEqual(
             new AuthorizeState(null, "fork-secret"),
         );
     });
@@ -207,14 +207,14 @@ describe("AuthorizeClient.authorize", () => {
             new Error("NotSupportedError"),
         );
 
-        const url = await makeAuthorizeClient().authorize(
+        const url = await makeAuthorizeClient().createAuthorizeUrl(
             { type: "switch" },
             { returnTo: "/inbox" },
         );
 
         expect(url.searchParams.has("forkChallenge")).toBe(false);
         expect(
-            AuthorizeState.fromKey(url.searchParams.get("state") ?? ""),
+            AuthorizeState.read(url.searchParams.get("state") ?? ""),
         ).toEqual(new AuthorizeState({ returnTo: "/inbox" }, undefined));
     });
 
@@ -225,7 +225,7 @@ describe("AuthorizeClient.authorize", () => {
             },
         });
 
-        const url = await makeAuthorizeClient().authorize(
+        const url = await makeAuthorizeClient().createAuthorizeUrl(
             { type: "sign-out", userIds: ["user-id"] },
             { returnTo: "/inbox" },
         );
@@ -236,7 +236,7 @@ describe("AuthorizeClient.authorize", () => {
     });
 
     it("resumes the session at account", async () => {
-        const url = await makeAuthorizeClient().authorize({
+        const url = await makeAuthorizeClient().createAuthorizeUrl({
             type: "resume",
             localId: 3,
             reason: "not-found",
@@ -296,6 +296,54 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
     });
 });
 
+describe("AuthorizeClient.parseCallbackUrl", () => {
+    const key = new Uint8Array(32).fill(7);
+    const getDto = (path: string) =>
+        makeAuthorizeClient().parseCallbackUrl(
+            new URL(`https://calendar.proton.me${path}`),
+        )?.dto;
+    const hash = (parameters: Record<string, string>) =>
+        `#${new URLSearchParams({
+            selector: "selector",
+            sk: key.toBase64({ alphabet: "base64url" }),
+            ...parameters,
+        })}`;
+
+    it("reads the fork from account's callback", () => {
+        expect(
+            getDto(
+                `/login${hash({ state: "state", p: "1", tr: "0", pv: "3" })}`,
+            ),
+        ).toEqual({
+            state: "state",
+            selector: "selector",
+            key,
+            persistent: true,
+            trusted: false,
+            payloadVersion: 3,
+        });
+    });
+
+    it.each([
+        ["3", 3],
+        ["2", 1],
+        ["", 1],
+    ])("reads payload version %o as %o", (pv, payloadVersion) => {
+        expect(getDto(`/login${hash({ pv })}`)?.payloadVersion).toBe(
+            payloadVersion,
+        );
+    });
+
+    it.each([
+        ["anywhere but /login", `/inbox${hash({})}`],
+        ["without a selector", `/login${hash({ selector: "" })}`],
+        ["without a key", `/login${hash({ sk: "" })}`],
+        ["with a key that isn't base64url", `/login${hash({ sk: "!" })}`],
+    ])("reads nothing %s", (_, path) => {
+        expect(getDto(path)).toBeUndefined();
+    });
+});
+
 describe("AuthorizeClient.pullFork", () => {
     const pullFork = async (forkSecret: string | undefined) => {
         const fetch = vi.fn<
@@ -311,7 +359,6 @@ describe("AuthorizeClient.pullFork", () => {
             persistent: false,
             trusted: false,
             payloadVersion: 3,
-            payloadType: "default",
         });
 
         await expect(
@@ -365,7 +412,6 @@ describe("AuthorizeClient.pullFork access type", () => {
                 persistent: false,
                 trusted: false,
                 payloadVersion: 3,
-                payloadType: "default",
             }),
         );
     };
@@ -406,7 +452,6 @@ describe("AuthorizeClient failed requests", () => {
                         persistent: false,
                         trusted: false,
                         payloadVersion: 3,
-                        payloadType: "default",
                     }),
                 ),
             );
@@ -415,6 +460,47 @@ describe("AuthorizeClient failed requests", () => {
             expect(error).toMatchObject({ status, json: body });
         },
     );
+
+    it("rejects without a response as an AuthorizeError with status 0, e.g. offline", async () => {
+        const offline = new TypeError("Failed to fetch");
+        const authorizeClient = makeAuthorizeClient(() =>
+            Promise.reject(offline),
+        );
+        const fork: PulledFork = {
+            session: {
+                localId: 3,
+                uid: "uid",
+                userId: "user-id",
+                persistent: true,
+                trusted: false,
+                accessTypeMask: 0,
+                keyPassword: "key-password",
+            },
+            accessToken: "access-token",
+            refreshToken: "refresh-token",
+        };
+
+        const errors = [
+            await captureRejection(
+                authorizeClient.pullFork(
+                    new AuthorizeCallbackParameters({
+                        state: "state-key",
+                        selector: "selector",
+                        key: new Uint8Array(32),
+                        persistent: false,
+                        trusted: false,
+                        payloadVersion: 3,
+                    }),
+                ),
+            ),
+            await captureRejection(authorizeClient.setForkCookies(fork)),
+        ];
+
+        for (const error of errors) {
+            expect((error as Error).constructor).toBe(AuthorizeError);
+            expect(error).toMatchObject({ status: 0, cause: offline });
+        }
+    });
 
     it.each([
         [422, AuthorizeUnprocessableError],

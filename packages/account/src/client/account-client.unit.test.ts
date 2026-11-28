@@ -16,11 +16,20 @@ import {
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { AccountClient } from "./account-client.ts";
+import {
+    GetSessionError,
+    type GetSessionResult,
+} from "./session-bootstrap-client.ts";
 import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
-import { serializeUsers } from "../authorize/signout-parameters.ts";
+import { serializeSignOutUsers } from "../authorize/signout-parameters.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
-import { FakeRequest, makeDbDto, stubSessionStorage } from "../test-helpers.ts";
+import {
+    captureRejection,
+    FakeRequest,
+    makeDbDto,
+    stubSessionStorage,
+} from "../test-helpers.ts";
 
 // The fork secret's crypto has its own tests
 vi.mock("../authorize/fork-secret.ts", () => ({ generateForkSecret: vi.fn() }));
@@ -47,7 +56,11 @@ const makeAccountClient = () => {
     );
     const accountClient = new AccountClient({
         fetch: fetch as unknown as typeof window.fetch,
-        cookieStorage: {} as CookieStorage,
+        // Without an iaas cookie
+        cookieStorage: {
+            getCookie: () => undefined,
+            setCookie: () => {},
+        } as unknown as CookieStorage,
         url: new URL("https://calendar.proton.me/u/0/"),
         app: "proton-calendar",
         accountUrl: new URL("https://account.proton.me"),
@@ -153,11 +166,75 @@ describe("AccountClient.getSession from a fork", () => {
     });
 });
 
-describe("AccountClient.authorize", () => {
+describe("AccountClient.getSession offline", () => {
+    it("rejects with a GetSessionError, and keeps the saved session", async () => {
+        const offline = new TypeError("Failed to fetch");
+        const accountClient = new AccountClient({
+            fetch: () => Promise.reject(offline),
+            cookieStorage: {
+                getCookie: () => undefined,
+                setCookie: () => {},
+            } as unknown as CookieStorage,
+            url: new URL("https://calendar.proton.me/u/4/"),
+            app: "proton-calendar",
+            accountUrl: new URL("https://account.proton.me"),
+        });
+        await saveSession(4);
+
+        const error = await captureRejection(
+            accountClient.getSession({
+                url: new URL("https://calendar.proton.me/"),
+                localId: 4,
+                data: null,
+            }),
+        );
+
+        expect(error).toBeInstanceOf(GetSessionError);
+        expect((error as Error).message).toBe("Network error: no response");
+        expect((error as Error).cause).toMatchObject({
+            status: 0,
+            cause: offline,
+        });
+        expect(await new SessionDb().get(4)).toBeDefined();
+    });
+});
+
+describe("AccountClient.getSession data", () => {
+    it("is optional, and comes back typed as the app passed it", () => {
+        const { accountClient } = makeAccountClient();
+        const url = new URL("https://calendar.proton.me/");
+
+        expectTypeOf(accountClient.getSession({ url })).toEqualTypeOf<
+            Promise<GetSessionResult<null>>
+        >();
+        expectTypeOf(
+            accountClient.getSession({ url, data: { href: url.href } }),
+        ).toEqualTypeOf<Promise<GetSessionResult<{ href: string }>>>();
+    });
+
+    it("keeps no data in this tab without it, when the user goes to account", async () => {
+        const { accountClient } = makeAccountClient();
+
+        const result = await accountClient.getSession({
+            url: new URL("https://calendar.proton.me/"),
+        });
+
+        if (result.type !== "unauthorized") {
+            throw new Error("expected unauthorized result");
+        }
+        expect(
+            AuthorizeState.read(
+                result.authorizeUrl.searchParams.get("state") ?? "",
+            ),
+        ).toEqual(new AuthorizeState(null, "fork-secret"));
+    });
+});
+
+describe("AccountClient.createAuthorizeUrl", () => {
     it("requests a fork for the app, bound to a fork secret kept with the data", async () => {
         const { accountClient } = makeAccountClient();
 
-        const url = await accountClient.authorize(
+        const url = await accountClient.createAuthorizeUrl(
             { type: "add-account" },
             { returnTo: "/inbox" },
         );
@@ -172,7 +249,7 @@ describe("AccountClient.authorize", () => {
         expect(url.searchParams.get("t")).toBe("3");
         expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         expect(
-            AuthorizeState.fromKey(url.searchParams.get("state") ?? ""),
+            AuthorizeState.read(url.searchParams.get("state") ?? ""),
         ).toEqual(new AuthorizeState({ returnTo: "/inbox" }, "fork-secret"));
     });
 });
@@ -209,11 +286,11 @@ describe("AccountClient.signOut", () => {
         expect(request?.headers.get("x-pm-uid")).toBe("uid-4");
         expect(url.searchParams.get("reason")).toBe("signout");
         expect(url.searchParams.get("t")).toBe("1");
-        expect(getUsers(url)).toBe(serializeUsers(["user-4"]));
+        expect(getUsers(url)).toBe(serializeSignOutUsers(["user-4"]));
         // Account forks the session the user picks next back to this tab
         expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         expect(
-            AuthorizeState.fromKey(url.searchParams.get("state") ?? ""),
+            AuthorizeState.read(url.searchParams.get("state") ?? ""),
         ).toEqual(new AuthorizeState(null, "fork-secret"));
     });
 
@@ -253,7 +330,7 @@ describe("AccountClient.signOut", () => {
             // Not resumed, it may not be the same user
             expect(url.searchParams.has("u")).toBe(false);
             expect(
-                AuthorizeState.fromKey(url.searchParams.get("state") ?? ""),
+                AuthorizeState.read(url.searchParams.get("state") ?? ""),
             ).toEqual(new AuthorizeState(null, "fork-secret"));
         },
     );

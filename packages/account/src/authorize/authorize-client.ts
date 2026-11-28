@@ -1,11 +1,8 @@
 import { importKey } from "@protontech/crypto/subtle/aesGcm.ts";
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
-import {
-    decryptPayload,
-    type PayloadResult,
-} from "./authorize-payload-crypto.ts";
-import { serializeUsers } from "./signout-parameters.ts";
+import { decryptForkPayload, type ForkPayload } from "./fork-payload-crypto.ts";
+import { serializeSignOutUsers } from "./signout-parameters.ts";
 import { generateForkSecret } from "./fork-secret.ts";
 import type { SessionAccessTypeMask } from "../session/access-type.ts";
 import type { SaveSessionParams } from "../session/session-persistence.ts";
@@ -15,7 +12,6 @@ export const AccountAuthorizeVersion = 2;
 
 export const AccountAuthorizeType = {
     switch: "1",
-    signup: "2",
     login: "3",
 };
 
@@ -44,7 +40,10 @@ export interface AuthorizeParametersOptions {
     localId?: number;
     email?: string;
     users?: string[];
-    /** Binds the fork to a fork secret, see {@link AuthorizeClient.authorize} */
+    /**
+     * Binds the fork to a fork secret, see
+     * {@link AuthorizeClient.createAuthorizeUrl}
+     */
     forkChallenge?: string;
 }
 
@@ -180,7 +179,7 @@ export class AuthorizeParameters {
         }
         const hashParams = new URLSearchParams();
         if (options.users !== undefined && options.users.length > 0) {
-            hashParams.append("sessions", serializeUsers(options.users));
+            hashParams.append("sessions", serializeSignOutUsers(options.users));
         }
 
         return `?${searchParams.toString()}${hashParams.size > 0 ? `#${hashParams.toString()}` : ""}`;
@@ -214,7 +213,7 @@ export class AuthorizeState<T> {
     data: T | null;
     /**
      * Proves this tab requested the fork, see
-     * {@link AuthorizeClient.authorize}. Pass it to
+     * {@link AuthorizeClient.createAuthorizeUrl}. Pass it to
      * {@link AuthorizeClient.pullFork}.
      */
     forkSecret: string | undefined;
@@ -242,7 +241,7 @@ export class AuthorizeState<T> {
         return key;
     }
 
-    static fromKey<T>(key: string): AuthorizeState<T> {
+    static read<T>(key: string): AuthorizeState<T> {
         try {
             const json = sessionStorage.getItem(getAuthorizeStateKey(key));
             if (!json) {
@@ -275,10 +274,8 @@ export class AuthorizeState<T> {
 export const AuthorizeCallbackQueryParameters = {
     State: "state",
     Base64Key: "sk",
-    ForkType: "t",
     Persistent: "p",
     Trusted: "tr",
-    PayloadType: "pt",
     Selector: "selector",
     PayloadVersion: "pv",
 };
@@ -289,8 +286,8 @@ interface AuthorizeCallbackParametersDto {
     key: Uint8Array<ArrayBuffer>;
     persistent: boolean;
     trusted: boolean;
-    payloadVersion: 1 | 2 | 3;
-    payloadType: "offline" | "default";
+    /** Only 3 can be decrypted */
+    payloadVersion: number;
 }
 
 export class AuthorizeCallbackParameters {
@@ -320,10 +317,6 @@ export class AuthorizeCallbackParameters {
                 searchParams.get(
                     AuthorizeCallbackQueryParameters.PayloadVersion,
                 ) ?? "";
-            const payloadType =
-                searchParams.get(
-                    AuthorizeCallbackQueryParameters.PayloadType,
-                ) ?? "";
 
             const key = base64StringKey.length
                 ? Uint8Array.fromBase64(base64StringKey, {
@@ -342,8 +335,6 @@ export class AuthorizeCallbackParameters {
                 persistent: persistent === "1",
                 trusted: trusted === "1",
                 payloadVersion: payloadVersion === "3" ? 3 : 1,
-                payloadType:
-                    payloadType === "offline" ? payloadType : "default",
             });
         } catch {
             return null;
@@ -373,11 +364,12 @@ interface PostCookiesDto {
 }
 
 export class AuthorizeError extends Error {
+    /** The API's response status, 0 without a response */
     status: number;
     json: unknown;
 
-    constructor(status: number, json: unknown) {
-        super("Something went wrong authorizing the user");
+    constructor(status: number, json: unknown, options?: ErrorOptions) {
+        super("Something went wrong authorizing the user", options);
         this.name = "AuthorizeError";
         this.status = status;
         this.json = json;
@@ -391,6 +383,11 @@ const getAuthorizeError = (status: number, json: unknown) =>
     status >= 400 && status < 500
         ? new AuthorizeUnprocessableError(status, json)
         : new AuthorizeError(status, json);
+
+/** For a request that got no response, e.g. offline */
+const throwNoResponse = (cause: unknown): never => {
+    throw new AuthorizeError(0, null, { cause });
+};
 
 /** A fork pulled by {@link AuthorizeClient.pullFork} */
 export interface PulledFork {
@@ -427,7 +424,7 @@ export class AuthorizeClient {
         this.#redirectUrl = redirectUrl;
     }
 
-    getCallbackParameters(url: URL) {
+    parseCallbackUrl(url: URL) {
         if (url.pathname === "/login") {
             const hashParameters = new URLSearchParams(url.hash.slice(1));
             return AuthorizeCallbackParameters.parse(hashParameters);
@@ -462,7 +459,7 @@ export class AuthorizeClient {
      * failing the sign-in. If nothing can be kept in this tab, the same goes
      * for `data`.
      */
-    async authorize<T>(
+    async createAuthorizeUrl<T>(
         intent: AuthorizeIntent | ResumeIntent,
         data: T | null = null,
     ): Promise<URL> {
@@ -481,9 +478,9 @@ export class AuthorizeClient {
     }
 
     /**
-     * Like {@link AuthorizeClient.authorize}, for links that may be opened in
-     * another tab, which wouldn't have the fork secret: the fork isn't bound,
-     * and nothing is kept in this tab.
+     * Like {@link AuthorizeClient.createAuthorizeUrl}, for links that may be
+     * opened in another tab, which wouldn't have the fork secret: the fork
+     * isn't bound, and nothing is kept in this tab.
      */
     getAuthorizeLink(intent: AuthorizeIntent): URL {
         return this.#getAuthorizeUrl(getIntentParameters(intent));
@@ -494,9 +491,9 @@ export class AuthorizeClient {
      * {@link AuthorizeClient.setForkCookies}, or is dropped with
      * {@link AuthorizeClient.revokeFork}. `forkSecret` proves this client
      * requested the fork, when it's bound to one (see
-     * {@link AuthorizeClient.authorize}): pass {@link AuthorizeState.forkSecret}
-     * of the callback's state, and {@link AuthorizeState.remove} it once the
-     * session is saved.
+     * {@link AuthorizeClient.createAuthorizeUrl}): pass
+     * {@link AuthorizeState.forkSecret} of the callback's state, and
+     * {@link AuthorizeState.remove} it once the session is saved.
      */
     async pullFork(
         authorizeCallbackParameters: AuthorizeCallbackParameters,
@@ -513,7 +510,7 @@ export class AuthorizeClient {
                 },
             ),
             { policy: { service: ServiceType.Interactive } },
-        );
+        ).catch(throwNoResponse);
         const getForkSelectorDto = (await getForkResponse
             .json()
             .catch(() => {})) as GetForkSelectorDto | undefined;
@@ -524,9 +521,9 @@ export class AuthorizeClient {
             throw getAuthorizeError(getForkResponse.status, getForkSelectorDto);
         }
 
-        let payloadResult: PayloadResult;
+        let payloadResult: ForkPayload;
         try {
-            payloadResult = await decryptPayload(
+            payloadResult = await decryptForkPayload(
                 await importKey(authorizeCallbackParameters.dto.key),
                 getForkSelectorDto.Payload,
                 authorizeCallbackParameters.dto.payloadVersion,
@@ -572,7 +569,7 @@ export class AuthorizeClient {
                 },
             }),
             { policy: { service: ServiceType.Interactive } },
-        );
+        ).catch(throwNoResponse);
         if (postCookiesResponse.status !== 200) {
             throw getAuthorizeError(postCookiesResponse.status, {});
         }

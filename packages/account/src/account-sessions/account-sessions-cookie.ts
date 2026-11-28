@@ -1,15 +1,15 @@
-import type { StoredSessionDto } from "./interface.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 
 const cookieName = "iaas";
 
 /**
- * Only the local id is read back. Account still writes `{ l, a }` for clients
- * that predate `auth/v4/sessions/local` returning the access type.
+ * Only the local id is read back: the access type comes from
+ * `auth/v4/sessions/local`. Account still writes `{ l, a }` for clients that
+ * read it from here.
  */
-const fromItem = (value: unknown): StoredSessionDto | undefined => {
+const fromItem = (value: unknown): number | undefined => {
     if (Number.isInteger(value)) {
-        return { localId: value as number };
+        return value as number;
     }
     if (
         typeof value === "object" &&
@@ -17,11 +17,11 @@ const fromItem = (value: unknown): StoredSessionDto | undefined => {
         "l" in value &&
         Number.isInteger(value.l)
     ) {
-        return { localId: value.l as number };
+        return value.l as number;
     }
 };
 
-const from = (value: string | undefined): StoredSessionDto[] | undefined => {
+const from = (value: string | undefined): number[] | undefined => {
     try {
         if (!value) {
             return;
@@ -35,7 +35,7 @@ const from = (value: string | undefined): StoredSessionDto[] | undefined => {
         }
         const parsedArray = parsedValue
             .map(fromItem)
-            .filter((value) => !!value);
+            .filter((localId) => localId !== undefined);
         if (parsedArray.length) {
             return parsedArray;
         }
@@ -44,7 +44,8 @@ const from = (value: string | undefined): StoredSessionDto[] | undefined => {
     }
 };
 
-export class SessionsStorage {
+/** Account's `iaas` cookie: the local ids of the sessions it has signed in */
+export class AccountSessionsCookie {
     #cookieStorage: CookieStorage;
     #domain: string;
 
@@ -59,7 +60,7 @@ export class SessionsStorage {
         this.#domain = domain;
     }
 
-    #syncToCookie(cookieValue: string) {
+    #write(cookieValue: string) {
         this.#cookieStorage.setCookie({
             cookieName,
             cookieValue,
@@ -69,23 +70,22 @@ export class SessionsStorage {
         });
     }
 
-    read() {
-        const cookieValue = this.#cookieStorage.getCookie(cookieName);
-        return from(cookieValue);
+    /**
+     * The local ids of the sessions account has. `undefined` without a
+     * readable cookie: then which ones it has isn't known.
+     */
+    listLocalIds(): number[] | undefined {
+        return from(this.#cookieStorage.getCookie(cookieName));
     }
 
     /**
-     * The purpose of this function is to extend the lifetime of the iaas cookie.
-     * It rewrites whatever value it currently has so that the expiration increases.
-     * This is important because browsers cap the maximum expiration of a cookie, where
-     * certain browsers like brave or safari cap them at 7 days.
+     * Writes the cookie again as it is: browsers such as Safari and Brave cap
+     * cookie lifetimes, e.g. at 7 days, so account's list would expire
      */
-    update() {
+    extendLifetime() {
         const cookieValue = this.#cookieStorage.getCookie(cookieName);
-        if (!cookieValue) {
-            return false;
+        if (cookieValue) {
+            this.#write(cookieValue);
         }
-        this.#syncToCookie(cookieValue);
-        return true;
     }
 }

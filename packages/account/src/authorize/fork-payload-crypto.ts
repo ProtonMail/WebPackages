@@ -1,15 +1,15 @@
 import { decryptData } from "@protontech/crypto/subtle/aesGcm.ts";
 
-export interface PayloadResult {
+export interface ForkPayload {
     keyPassword: string;
 }
 
 /** Decrypts a fork's payload, which only version 3 can */
-export const decryptPayload = async (
+export const decryptForkPayload = async (
     key: CryptoKey,
     data: string,
     payloadVersion: number,
-): Promise<PayloadResult> => {
+): Promise<ForkPayload> => {
     if (payloadVersion !== 3) {
         throw new Error("Unsupported payload version");
     }

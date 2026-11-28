@@ -15,13 +15,10 @@
         "./client/session-bootstrap-client.ts": "./src/client/session-bootstrap-client.ts",
         "./authorize/authorize-client.ts": "./src/authorize/authorize-client.ts",
         "./session/session-persistence.ts": "./src/session/session-persistence.ts",
-        "./session/session-db.ts": "./src/session/session-db.ts",
-        "./session/session-mem.ts": "./src/session/session-mem.ts",
         "./session/access-type.ts": "./src/session/access-type.ts",
         "./session/local-id.ts": "./src/session/local-id.ts",
-        "./account-sessions/interface.ts": "./src/account-sessions/interface.ts",
-        "./account-sessions/sessions-client.ts": "./src/account-sessions/sessions-client.ts",
-        "./account-sessions/sessions-storage.ts": "./src/account-sessions/sessions-storage.ts"
+        "./account-sessions/account-sessions-client.ts": "./src/account-sessions/account-sessions-client.ts",
+        "./account-sessions/account-sessions-cookie.ts": "./src/account-sessions/account-sessions-cookie.ts"
     },
     "scripts": {
         "api-report": "tsc -b && node scripts/api-report.ts",

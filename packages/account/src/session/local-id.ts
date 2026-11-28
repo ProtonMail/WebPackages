@@ -1,9 +1,9 @@
-export const stripLeadingSlash = (str: string) => str.replace(/^\/+/g, "");
+const stripLeadingSlash = (str: string) => str.replace(/^\/+/g, "");
 
 export const getLocalIdPath = (u?: number) =>
     u === undefined ? undefined : `u/${u}`;
 
-export const getValidLocalId = (localID = ""): number | undefined => {
+export const parseLocalId = (localID = ""): number | undefined => {
     if (!localID) {
         return;
     }
@@ -34,7 +34,7 @@ const parseLocalIdPathname = (pathname: string) => {
     ) {
         rest = stripLeadingSlash(rest.slice(1));
         const segment = rest.split("/", 1)[0] ?? "";
-        const segmentLocalId = getValidLocalId(segment);
+        const segmentLocalId = parseLocalId(segment);
         if (segmentLocalId !== undefined) {
             rest = stripLeadingSlash(rest.slice(segment.length));
             if (first) {

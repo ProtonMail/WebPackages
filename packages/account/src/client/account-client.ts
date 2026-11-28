@@ -1,4 +1,7 @@
-import { SessionsClient } from "../account-sessions/sessions-client.ts";
+import {
+    AccountSessionsClient,
+    type LocalSessionDto,
+} from "../account-sessions/account-sessions-client.ts";
 import { SessionPersistence } from "../session/session-persistence.ts";
 import {
     AuthorizeClient,
@@ -6,16 +9,15 @@ import {
     type AuthorizeIntent,
 } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
-import { SessionsStorage } from "../account-sessions/sessions-storage.ts";
-import { SessionMem } from "../session/session-mem.ts";
+import { AccountSessionsCookie } from "../account-sessions/account-sessions-cookie.ts";
+import { TabSessionCache } from "../session/tab-session-cache.ts";
 import {
     SessionBootstrapClient,
-    type SessionBootstrapParameters,
-    type SessionBootstrapResult,
+    type GetSessionOptions,
+    type GetSessionResult,
 } from "./session-bootstrap-client.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { getRootDomain } from "@protontech/web-utils/url.ts";
-import type { LocalSessionResponseDto } from "../account-sessions/interface.ts";
 
 export type SignOutOptions =
     /** The user signs out: the session is revoked, then signed out at account */
@@ -27,11 +29,10 @@ export type SignOutOptions =
     | { type: "unauthorized"; localId: number; email?: string };
 
 export class AccountClient {
-    #sessionsClient: SessionsClient;
+    #accountSessionsClient: AccountSessionsClient;
     #sessionBootstrapClient: SessionBootstrapClient;
     #authorizeClient: AuthorizeClient;
     #sessionPersistence: SessionPersistence;
-    #sessionDb: SessionDb;
 
     constructor({
         fetch,
@@ -44,12 +45,12 @@ export class AccountClient {
         cookieStorage: CookieStorage;
         url: URL;
     }) {
-        this.#sessionDb = new SessionDb();
+        const sessionDb = new SessionDb();
 
         this.#sessionPersistence = new SessionPersistence({
             fetch,
-            sessionDb: this.#sessionDb,
-            sessionMem: new SessionMem(),
+            sessionDb,
+            tabSessionCache: new TabSessionCache(),
         });
 
         this.#authorizeClient = new AuthorizeClient({
@@ -59,7 +60,7 @@ export class AccountClient {
             redirectUrl,
         });
 
-        const sessionsStorage = new SessionsStorage({
+        const accountSessionsCookie = new AccountSessionsCookie({
             cookieStorage,
             domain: getRootDomain(url.hostname),
         });
@@ -67,13 +68,13 @@ export class AccountClient {
         this.#sessionBootstrapClient = new SessionBootstrapClient({
             authorizeClient: this.#authorizeClient,
             sessionPersistence: this.#sessionPersistence,
-            sessionsStorage,
+            accountSessionsCookie,
         });
 
-        this.#sessionsClient = new SessionsClient({
+        this.#accountSessionsClient = new AccountSessionsClient({
             fetch,
-            sessionDb: this.#sessionDb,
-            sessionsStorage,
+            sessionDb,
+            accountSessionsCookie,
         });
     }
 
@@ -82,9 +83,9 @@ export class AccountClient {
      * storage otherwise. If there's none, returns where to send the user to
      * get one. A call while one for the same URL runs gets its result.
      */
-    getSession<T>(
-        params: SessionBootstrapParameters<T>,
-    ): Promise<SessionBootstrapResult<T>> {
+    getSession<T = null>(
+        params: GetSessionOptions<T>,
+    ): Promise<GetSessionResult<T>> {
         return this.#sessionBootstrapClient.getSession<T>(params);
     }
 
@@ -92,8 +93,8 @@ export class AccountClient {
      * The signed-in sessions this app knows, e.g. for an account switcher,
      * including the one in use
      */
-    getSessions(): Promise<LocalSessionResponseDto[]> {
-        return this.#sessionsClient.getSessions();
+    listSessions(): Promise<LocalSessionDto[]> {
+        return this.#accountSessionsClient.listSessions();
     }
 
     /**
@@ -101,15 +102,15 @@ export class AccountClient {
      * tab. The fork comes back bound to a fork secret kept in this tab, with
      * `data`, which `getSession` returns.
      */
-    authorize<T>(intent: AuthorizeIntent, data?: T): Promise<URL> {
-        return this.#authorizeClient.authorize(intent, data ?? null);
+    createAuthorizeUrl<T>(intent: AuthorizeIntent, data?: T): Promise<URL> {
+        return this.#authorizeClient.createAuthorizeUrl(intent, data ?? null);
     }
 
     /**
-     * Like {@link AccountClient.authorize}, for links (`href`), which may be
-     * opened in another tab: the fork isn't bound to a fork secret, and
-     * nothing is kept in this tab. Prefer `authorize` when navigating in this
-     * tab, e.g. on a plain click.
+     * Like {@link AccountClient.createAuthorizeUrl}, for links (`href`), which
+     * may be opened in another tab: the fork isn't bound to a fork secret,
+     * and nothing is kept in this tab. Prefer `createAuthorizeUrl` when
+     * navigating in this tab, e.g. on a plain click.
      */
     getAuthorizeLink(intent: AuthorizeIntent): URL {
         return this.#authorizeClient.getAuthorizeLink(intent);
@@ -120,19 +121,17 @@ export class AccountClient {
      * next: navigate to it in this tab.
      */
     async signOut(options: SignOutOptions): Promise<URL> {
+        const userId = await this.#sessionPersistence.removeSession(
+            options.localId,
+            { revoke: options.type === "signOut" },
+        );
         if (options.type === "unauthorized") {
-            await this.#sessionPersistence.signOutSession(options);
-            return this.authorize({
+            return this.createAuthorizeUrl({
                 type: "reauthorize",
                 email: options.email,
             });
         }
-        const userId = await this.#sessionDb
-            .get(options.localId)
-            .then((sessionDbDto) => sessionDbDto?.data.userId)
-            .catch(() => undefined);
-        await this.#sessionPersistence.signOutSession(options);
-        return this.authorize({
+        return this.createAuthorizeUrl({
             type: "sign-out",
             userIds: userId === undefined ? [] : [userId],
         });

@@ -28,7 +28,7 @@ export const revokeChildSession = async (
 };
 
 /** Asks for the session's client key. A 401 means the session is gone. */
-export const requestClientKey = (
+export const fetchClientKey = (
     fetch: Fetch,
     uid: string,
     init?: Parameters<Fetch>[1],

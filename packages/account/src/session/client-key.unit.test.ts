@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { generateClientKey, getClientKey } from "./client-key.ts";
-import { decryptBlob, encryptBlob } from "./session-blob-crypto.ts";
+import { generateClientKey, importClientKey } from "./client-key.ts";
+import {
+    decryptKeyPassword,
+    encryptKeyPassword,
+} from "./key-password-crypto.ts";
 
 describe("client key", () => {
     it("serializes a new 32 byte key as base64", async () => {
@@ -20,10 +23,13 @@ describe("client key", () => {
 
     it("imports the serialized key as the same key, as the API returns it", async () => {
         const { serializedData, key } = await generateClientKey();
-        const blob = await encryptBlob(key, "key-password");
+        const blob = await encryptKeyPassword(key, "key-password");
 
         expect(
-            await decryptBlob(await getClientKey(serializedData), blob),
+            await decryptKeyPassword(
+                await importClientKey(serializedData),
+                blob,
+            ),
         ).toBe("key-password");
     });
 });

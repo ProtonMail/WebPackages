@@ -101,7 +101,7 @@ if (result.type === "unauthorized") {
 
 `result.session.keyPassword` unlocks the user's keys, if the app needs them.
 
-`getSession` rejects when it can't get an answer: with a `SessionBootstrapError` when the API answers with an error, e.g. a 503, and with the error itself otherwise, e.g. fetch's `TypeError` when the user is offline. Neither means the user is signed out, so show an error the user can retry from instead of sending them to account.
+`getSession` rejects with a `GetSessionError` when it can't get an answer, e.g. when the API answers 503 or the user is offline. Its `cause` is what went wrong. It doesn't mean the user is signed out, so show an error the user can retry from instead of sending them to account.
 
 If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `getSession` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
 
@@ -155,7 +155,9 @@ When the API no longer accepts the session, `handleSessionExpired` above signs o
 ## Switch or add an account
 
 ```ts
-window.location.assign(await accountClient.authorize({ type: "switch" }));
+window.location.assign(
+    await accountClient.createAuthorizeUrl({ type: "switch" }),
+);
 ```
 
 `{ type: "add-account" }` signs in to another account. For an `href` that may open in a new tab, use `accountClient.getAuthorizeLink(intent)`.
@@ -163,11 +165,11 @@ window.location.assign(await accountClient.authorize({ type: "switch" }));
 To list the other signed-in accounts, e.g. in an account menu:
 
 ```ts
-const otherSessions = (await accountClient.getSessions()).filter(
+const otherSessions = (await accountClient.listSessions()).filter(
     (session) => session.LocalID !== localId,
 );
 // Link each to `/u/${session.LocalID}/`, labelled with session.DisplayName
 // or session.PrimaryEmail
 ```
 
-`getSessions` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.
+`listSessions` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.

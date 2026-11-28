@@ -20,6 +20,7 @@ import { GetSessionError, type GetSessionResult } from "./session-resolver.ts";
 import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
 import { LegacySessionStore } from "../legacy/legacy-session-store.ts";
+import { SessionErrorCode } from "../session/session-persistence.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
 import {
     captureRejection,
@@ -334,6 +335,90 @@ describe("AccountClient with legacyStorage", () => {
     });
 });
 
+/** The API: forks to local id 4, and the client key of each session */
+const makeApi = () => {
+    const forks = new Map<string, unknown>();
+    const clientKeys = new Map<string, string>();
+    const fetch = vi.fn((request: Request) => {
+        const uid = request.headers.get("x-pm-uid") ?? "";
+        const route = `${request.method} ${request.url}`;
+        if (route.startsWith("get /auth/v4/sessions/forks/")) {
+            return Promise.resolve(
+                Response.json(forks.get(request.url.split("/").at(-1) ?? "")),
+            );
+        }
+        if (route === "put /auth/v4/sessions/local/key") {
+            const { Key } = JSON.parse(request.body as unknown as string) as {
+                Key: string;
+            };
+            clientKeys.set(uid, Key);
+        }
+        if (route === "get /auth/v4/sessions/local/key") {
+            return Promise.resolve(
+                Response.json({ ClientKey: clientKeys.get(uid) }),
+            );
+        }
+        return Promise.resolve(Response.json({}));
+    });
+    /** A fork of session `uid` to local id 4, and its callback URL */
+    const fork = async (uid: string, payload: unknown) => {
+        const key = generateKey();
+        const encrypted = await encryptData(
+            await importKey(key),
+            new TextEncoder().encode(JSON.stringify(payload)),
+            new TextEncoder().encode("fork"),
+        );
+        forks.set(uid, {
+            UID: uid,
+            LocalID: 4,
+            UserID: "user-4",
+            AccessToken: "access-token",
+            RefreshToken: "refresh-token",
+            Payload: encrypted.toBase64(),
+            AccessType: 0,
+        });
+        const hash = new URLSearchParams({
+            selector: uid,
+            sk: key.toBase64({ alphabet: "base64url" }),
+            state: "state",
+            p: "1",
+            tr: "0",
+            pv: "3",
+        });
+        return new URL(`https://calendar.proton.me/login#${hash}`);
+    };
+    return { fetch, fork };
+};
+
+/** Nothing in sessionStorage or window.name, as in a new tab */
+const newTab = () => {
+    storage.clear();
+    vi.stubGlobal("window", { name: "" });
+};
+
+const getSession = async (accountClient: AccountClient, url: URL) => {
+    const result = await accountClient.session.get({ url, localId: 4 });
+    if (result.type !== "authenticated") {
+        throw new Error("Expected a session");
+    }
+    return result.session;
+};
+
+const u4 = new URL("https://calendar.proton.me/u/4/");
+
+/** An app client on the API `makeApi` fakes */
+const makeApiClient = (fetch: (request: Request) => Promise<Response>) =>
+    new AccountClient({
+        fetch: fetch as unknown as typeof window.fetch,
+        cookieStorage: {
+            getCookie: () => undefined,
+            setCookie: () => {},
+        } as unknown as CookieStorage,
+        url: new URL("https://calendar.proton.me/"),
+        app: "proton-calendar",
+        accountUrl: new URL("https://account.proton.me"),
+    });
+
 describe("AccountClient.session.get offline", () => {
     it("rejects with a GetSessionError, and keeps the saved session", async () => {
         const offline = new TypeError("Failed to fetch");
@@ -631,5 +716,110 @@ describe("AccountClient.session.signOut", () => {
                 "fork-secret",
             ),
         );
+    });
+});
+
+describe("AccountClient.session.updateKeyPassword", () => {
+    const newOfflineKey = {
+        key: generateKey().toBase64(),
+        salt: generateKey().toBase64(),
+    };
+
+    beforeEach(() => {
+        newTab();
+    });
+
+    it("saves the new key password, for this tab and wherever the session is restored", async () => {
+        const api = makeApi();
+        const accountClient = makeApiClient(api.fetch);
+        const session = await getSession(
+            accountClient,
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "old-key-password",
+            }),
+        );
+
+        const updated = await accountClient.session.updateKeyPassword(session, {
+            keyPassword: "new-key-password",
+            offlineKey: newOfflineKey,
+        });
+
+        expect(updated).toEqual({
+            ...session,
+            keyPassword: "new-key-password",
+            offlineKey: newOfflineKey,
+            clientKey: updated.clientKey,
+        });
+        // The old client key encrypts the old key password
+        expect(updated.clientKey).not.toBe(session.clientKey);
+        // This tab, from its own copy
+        expect(await getSession(accountClient, u4)).toEqual(updated);
+        newTab();
+        // Another tab, with the new client key from the API
+        expect(await getSession(makeApiClient(api.fetch), u4)).toEqual(updated);
+        // Still the same session
+        expect(
+            api.fetch.mock.calls.some(
+                ([request]) => request.method === "DELETE",
+            ),
+        ).toBe(false);
+    });
+
+    it("drops the offline key of the old password when the app has none", async () => {
+        const api = makeApi();
+        const accountClient = makeApiClient(api.fetch);
+        const session = await accountClient.session.updateKeyPassword(
+            await getSession(
+                accountClient,
+                await api.fork("session-uid", {
+                    type: "default",
+                    keyPassword: "old-key-password",
+                }),
+            ),
+            { keyPassword: "key-password", offlineKey: newOfflineKey },
+        );
+        expect(session.offlineKey).toEqual(newOfflineKey);
+
+        const updated = await accountClient.session.updateKeyPassword(session, {
+            keyPassword: "new-key-password",
+        });
+
+        expect(updated.offlineKey).toBeUndefined();
+        newTab();
+        expect(await getSession(makeApiClient(api.fetch), u4)).toEqual(updated);
+    });
+
+    it("rejects, and keeps the session saved at its local id since, when it's another one", async () => {
+        const api = makeApi();
+        const accountClient = makeApiClient(api.fetch);
+        const session = await getSession(
+            accountClient,
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "old-key-password",
+            }),
+        );
+        // e.g. another user signed in at local id 4 in another tab
+        const other = await getSession(
+            makeApiClient(api.fetch),
+            await api.fork("other-uid", {
+                type: "default",
+                keyPassword: "other-key-password",
+            }),
+        );
+
+        const error = await captureRejection(
+            accountClient.session.updateKeyPassword(session, {
+                keyPassword: "new-key-password",
+            }),
+        );
+
+        expect(error).toMatchObject({
+            code: SessionErrorCode.SessionNotFound,
+            localId: 4,
+        });
+        newTab();
+        expect(await getSession(makeApiClient(api.fetch), u4)).toEqual(other);
     });
 });

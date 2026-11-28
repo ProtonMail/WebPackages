@@ -108,6 +108,20 @@ export class SessionClient {
     }
 
     /**
+     * Saves the session with the user's new key password, e.g. once they
+     * changed their password, so that it unlocks their keys again, in this
+     * tab and wherever it's restored. It gets a new client key. Pass the
+     * offline key of the new password if the app keeps one: the old one goes.
+     * Rejects with `SessionAuthError` if the session is no longer saved here.
+     */
+    updateKeyPassword(
+        session: Session,
+        secrets: Pick<Session, "keyPassword" | "offlineKey">,
+    ): Promise<Session> {
+        return this.#sessionPersistence.updateKeyPassword(session, secrets);
+    }
+
+    /**
      * Calls `listener` when a user's saved session leaves this app, in this
      * tab: signed out, no longer accepted by the API, or replaced by another
      * user's session at its local id. E.g. to delete the user's data kept

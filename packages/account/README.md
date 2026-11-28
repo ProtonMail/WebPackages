@@ -115,6 +115,8 @@ window.location.assign(
 
 On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }`: the session is dropped without revoking it, and account forks it back if it still has it. Otherwise the user signs in again, as `email` if the app passes it. Its `data` comes back from `session.get`, as there.
 
+When the user changes their password, their keys get a new key password. `accountClient.session.updateKeyPassword(session, { keyPassword })` saves the session with it, under a new client key, so that it still unlocks their keys, in this tab and wherever it's restored. Pass `offlineKey` too if the app keeps one: the old one came from the old password.
+
 `accountClient.session.onRemoved(({ localId, userId }) => …)` is called when a user's session leaves the app: signed out, refused by the API, or replaced at its local id by another user's session. Use it e.g. to delete the user's search index. It runs in the tab that removed the session, which waits for it, and it returns a function that stops it.
 
 ## Switch or add an account

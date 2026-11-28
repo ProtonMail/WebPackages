@@ -496,6 +496,20 @@ export declare class SessionPersistence {
      */
     restoreSession(localId: number): Promise<Session>;
     /**
+     * Saves `session` again with the user's new key password, e.g. once they
+     * changed their password, under a new client key, and makes it the one in
+     * use. Its offline key, from the old password, gives way to `offlineKey`.
+     * Throws SessionNotFound if `session` is no longer saved at its local
+     * id, rather than replacing the session saved there since.
+     */
+    updateKeyPassword(
+        session: Session,
+        {
+            keyPassword,
+            offlineKey,
+        }: Pick<SaveSessionParams, "keyPassword" | "offlineKey">,
+    ): Promise<Session>;
+    /**
      * Adds `offlineKey` to the saved `session`, keeping its UID and client
      * key, e.g. when a fork brings one for the same session
      */
@@ -809,6 +823,17 @@ export declare class SessionClient {
      * next: navigate to it in this tab.
      */
     signOut<T = null>(options: SignOutOptions<T>): Promise<URL>;
+    /**
+     * Saves the session with the user's new key password, e.g. once they
+     * changed their password, so that it unlocks their keys again, in this
+     * tab and wherever it's restored. It gets a new client key. Pass the
+     * offline key of the new password if the app keeps one: the old one goes.
+     * Rejects with `SessionAuthError` if the session is no longer saved here.
+     */
+    updateKeyPassword(
+        session: Session,
+        secrets: Pick<Session, "keyPassword" | "offlineKey">,
+    ): Promise<Session>;
     /**
      * Calls `listener` when a user's saved session leaves this app, in this
      * tab: signed out, no longer accepted by the API, or replaced by another

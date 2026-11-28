@@ -321,6 +321,40 @@ export class SessionPersistence {
     }
 
     /**
+     * Saves `session` again with the user's new key password, e.g. once they
+     * changed their password, under a new client key, and makes it the one in
+     * use. Its offline key, from the old password, gives way to `offlineKey`.
+     * Throws SessionNotFound if `session` is no longer saved at its local
+     * id, rather than replacing the session saved there since.
+     */
+    async updateKeyPassword(
+        session: Session,
+        {
+            keyPassword,
+            offlineKey,
+        }: Pick<SaveSessionParams, "keyPassword" | "offlineKey">,
+    ): Promise<Session> {
+        const sessionDbDto = await this.#sessionDb.get(session.localId);
+        if (sessionDbDto?.data.uid !== session.uid) {
+            throw new SessionAuthError({
+                code: SessionErrorCode.SessionNotFound,
+                localId: session.localId,
+            });
+        }
+        return this.saveSession({
+            localId: session.localId,
+            uid: session.uid,
+            userId: session.userId,
+            persistent: session.persistent,
+            trusted: session.trusted,
+            accessTypeMask: session.accessTypeMask,
+            source: session.source,
+            keyPassword,
+            offlineKey,
+        });
+    }
+
+    /**
      * Adds `offlineKey` to the saved `session`, keeping its UID and client
      * key, e.g. when a fork brings one for the same session
      */

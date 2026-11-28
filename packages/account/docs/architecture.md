@@ -10,7 +10,8 @@ client/             AccountClient (what apps use) and SessionResolver (session.g
   ├──► account-sessions/  the sessions account has: the iaas cookie, the switcher list
   └──► session/           the app's saved sessions: IndexedDB, the tab cache, crypto,
                           access type, /u/<localId> URLs
-authorize/ and account-sessions/ ──► session/
+legacy/                 the sessions the clients repo saved, read only
+authorize/, account-sessions/ and legacy/ ──► session/
 session/ ──► nothing else in the package
 ```
 
@@ -26,6 +27,7 @@ The export map in `package.json` is the contract. [`account.api.md`](../account.
 | `session/local-id.ts`                                                                                                                                                           | `/u/<localId>` URLs                                                                                             |
 | `session/session-persistence.ts`                                                                                                                                                | The `Session` type, and saving and restoring sessions directly                                                  |
 | `session/session-source.ts`                                                                                                                                                     | How the user signed in to a session, e.g. with SSO                                                              |
+| `legacy/legacy-session-storage.ts`                                                                                                                                              | Reading the sessions the clients repo saved, e.g. to move its users to this package                             |
 | `session/access-type.ts`                                                                                                                                                        | The access type bitmask of a session                                                                            |
 | `client/session-resolver.ts`, `authorize/authorize-client.ts`, `account-sessions/account-sessions-client.ts` (`LocalSessionDto`), `account-sessions/account-sessions-cookie.ts` | Apps that build `AccountClient`'s parts themselves                                                              |
 
@@ -49,15 +51,16 @@ A call while one for the same URL, local id and email runs gets that call's resu
 
 ## Where state lives
 
-| State                                                                 | Where                                   | Owner                                                               |
-| --------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
-| Saved sessions, the key password encrypted with the client key        | IndexedDB `sessions`                    | `session/session-db.ts`                                             |
-| The offline key, when a fork brings it, encrypted with the client key | IndexedDB `sessions`                    | `session/offline-key.ts`                                            |
-| This tab's session, encrypted, with the key in `window.name`          | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
-| A requested fork's secret and the app's data                          | `sessionStorage` `authorize-state-*`    | `AuthorizeState` in `authorize/authorize-client.ts`                 |
-| The local ids account has signed in                                   | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
-| The client key                                                        | The API (`/auth/v4/sessions/local/key`) | `session/session-persistence.ts`                                    |
-| The switcher list cache                                               | Memory, per `AccountSessionsClient`     | `account-sessions/account-sessions-client.ts`                       |
+| State                                                                                          | Where                                   | Owner                                                               |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| Saved sessions, the key password encrypted with the client key                                 | IndexedDB `sessions`                    | `session/session-db.ts`                                             |
+| The offline key, when a fork brings it, encrypted with the client key                          | IndexedDB `sessions`                    | `session/offline-key.ts`                                            |
+| This tab's session, encrypted, with the key in `window.name`                                   | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
+| A requested fork's secret and the app's data                                                   | `sessionStorage` `authorize-state-*`    | `AuthorizeState` in `authorize/authorize-client.ts`                 |
+| The local ids account has signed in                                                            | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
+| The sessions the clients repo saved, read only: the key password encrypted with the client key | `localStorage` `ps-<localId>`           | `legacy/legacy-session-storage.ts`                                  |
+| The client key                                                                                 | The API (`/auth/v4/sessions/local/key`) | `session/session-persistence.ts`                                    |
+| The switcher list cache                                                                        | Memory, per `AccountSessionsClient`     | `account-sessions/account-sessions-client.ts`                       |
 
 ## Rules
 

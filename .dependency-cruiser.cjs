@@ -19,19 +19,23 @@ module.exports = {
     {
       name: "account-session-imports-no-other-part",
       comment:
-        "session/ is the base of @protontech/account: it imports nothing from authorize/, account-sessions/ or client/",
+        "session/ is the base of @protontech/account: it imports nothing from authorize/, account-sessions/, legacy/ or client/",
       severity: "error",
       from: { path: "^packages/account/src/session/" },
-      to: { path: "^packages/account/src/(authorize|account-sessions|client)/" },
+      to: {
+        path: "^packages/account/src/(authorize|account-sessions|legacy|client)/",
+      },
     },
     {
       name: "account-parts-import-only-session",
       comment:
-        "authorize/ and account-sessions/ of @protontech/account import only from session/, never from each other or client/",
+        "authorize/, account-sessions/ and legacy/ of @protontech/account import only from session/, never from each other or client/",
       severity: "error",
-      from: { path: "^packages/account/src/(authorize|account-sessions)/" },
+      from: {
+        path: "^packages/account/src/(authorize|account-sessions|legacy)/",
+      },
       to: {
-        path: "^packages/account/src/(authorize|account-sessions|client)/",
+        path: "^packages/account/src/(authorize|account-sessions|legacy|client)/",
         pathNot: "^packages/account/src/$1/",
       },
     },

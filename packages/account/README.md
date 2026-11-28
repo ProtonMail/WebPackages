@@ -188,3 +188,21 @@ const otherSessions = (await accountClient.accounts.list()).filter(
 ```
 
 `accounts.list` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.
+
+## Sessions saved by the clients repo
+
+The apps in the clients repo save their sessions in localStorage, as `ps-<localId>`. An app that replaces one of them on the same origin can read those, e.g. to keep its users signed in:
+
+```ts
+import {
+    LegacySessionStorage,
+    decryptLegacySession,
+} from "@protontech/account/legacy/legacy-session-storage.ts";
+
+const legacySession = new LegacySessionStorage().get(localId);
+// With the client key from `GET /auth/v4/sessions/local/key`, with the
+// session's UID in `x-pm-uid`
+const session = await decryptLegacySession(legacySession, clientKey);
+```
+
+It reads every format the clients repo has written since 2020, as the clients repo's own reader does, and only reads: the entries stay for the clients repo's apps, e.g. after a rollback. `list()` returns them all.

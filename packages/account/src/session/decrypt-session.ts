@@ -16,6 +16,7 @@ export const toSession = (
     persistent: data.persistent,
     trusted: data.trusted,
     accessTypeMask: data.accessTypeMask,
+    source: data.source,
     keyPassword,
     clientKey,
     ...(offlineKey && { offlineKey }),

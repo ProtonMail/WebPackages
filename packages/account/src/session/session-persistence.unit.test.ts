@@ -8,6 +8,7 @@ import {
     SessionErrorCode,
 } from "./session-persistence.ts";
 import { SessionDb } from "./session-db.ts";
+import { SessionSource } from "./session-source.ts";
 import { TabSessionCache } from "./tab-session-cache.ts";
 import { generateClientKey, importClientKey } from "./client-key.ts";
 import {
@@ -99,12 +100,18 @@ describe("SessionError naming", () => {
     });
 });
 
+/** A saved session signed in with SAML, to tell its source from the default */
+const makeSamlDbDto = (localId: number) => ({
+    ...makeDbDto(localId),
+    data: { ...makeDbDto(localId).data, source: SessionSource.Saml },
+});
+
 describe("restoreSession from the API", () => {
     it("unlocks the saved session with the API's client key", async () => {
         const { persistence, sessionDb, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionDb.save(makeSamlDbDto(1));
 
         expect(await persistence.restoreSession(1)).toEqual({
             localId: 1,
@@ -113,6 +120,7 @@ describe("restoreSession from the API", () => {
             persistent: true,
             trusted: true,
             accessTypeMask: 0,
+            source: SessionSource.Saml,
             keyPassword: "decrypted-key-password",
             clientKey: "network-client-key",
         });
@@ -287,6 +295,7 @@ describe("saveSession", () => {
         persistent: true,
         trusted: false,
         accessTypeMask: 1,
+        source: SessionSource.Saml,
         keyPassword: "the-key-password",
     };
 
@@ -299,7 +308,11 @@ describe("saveSession", () => {
 
         expect(result.keyPassword).toBe("the-key-password");
         expect(result.clientKey).toBe("serialized-client-key");
-        expect(await sessionDb.get(1)).toBeDefined();
+        expect(result.source).toBe(SessionSource.Saml);
+        expect((await sessionDb.get(1))?.data).toMatchObject({
+            accessTypeMask: 1,
+            source: SessionSource.Saml,
+        });
         expect(await tabSessionCache.get(1)).toMatchObject({
             localId: 1,
             keyPassword: "the-key-password",
@@ -405,7 +418,7 @@ describe("saveSession", () => {
 describe("restoreSession", () => {
     it("returns the memory session without hitting the network", async () => {
         const { persistence, sessionDb, tabSessionCache, fetch } = setup();
-        await sessionDb.save(makeDbDto(1));
+        await sessionDb.save(makeSamlDbDto(1));
         await tabSessionCache.save({
             localId: 1,
             keyPassword: "kp",
@@ -417,6 +430,7 @@ describe("restoreSession", () => {
         expect(result).toMatchObject({
             localId: 1,
             uid: "uid-1",
+            source: SessionSource.Saml,
             keyPassword: "kp",
             clientKey: "ck",
         });

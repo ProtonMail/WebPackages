@@ -35,6 +35,7 @@ export const makeDbDto = (
         persistent: true,
         trusted: true,
         accessTypeMask: 0,
+        source: 0,
         userId: `user-${localId}`,
         payload: new Uint8Array([1, 2, 3]),
     },

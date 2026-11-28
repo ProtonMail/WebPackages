@@ -10,6 +10,10 @@ import {
 export type { SignOutSession } from "./signout-parameters.ts";
 import { generateForkSecret } from "./fork-secret.ts";
 import type { SessionAccessTypeMask } from "../session/access-type.ts";
+import {
+    type SessionSource,
+    toSessionSource,
+} from "../session/session-source.ts";
 import type { SaveSessionParams } from "../session/session-persistence.ts";
 import { revokeChildSession } from "../session/session-requests.ts";
 
@@ -17,6 +21,7 @@ export const AccountAuthorizeVersion = 2;
 
 export const AccountAuthorizeType = {
     switch: "1",
+    signup: "2",
     login: "3",
 };
 
@@ -32,6 +37,8 @@ export const AccountAuthorizeQueryParameters = {
     Email: "email",
     ForkChallenge: "forkChallenge",
     PayloadType: "pt",
+    SignOutType: "type",
+    ClearDeviceRecovery: "clear-recovery",
 };
 
 /** The only fork payload version {@link AuthorizeClient.pullFork} decrypts */
@@ -47,6 +54,10 @@ export interface AuthorizeParametersOptions {
     email?: string;
     /** Signed out at account */
     sessions?: SignOutSession[];
+    /** Account revokes `sessions` too, as the app has only revoked its own */
+    signOutAll?: boolean;
+    /** Account deletes its device recovery data of `sessions`' users */
+    clearDeviceRecovery?: boolean;
     /**
      * Binds the fork to a fork secret, see
      * {@link AuthorizeClient.createAuthorizeUrl}
@@ -62,8 +73,20 @@ export type AuthorizeIntent =
     | { type: "switch" }
     /** Signs in to another account */
     | { type: "add-account" }
-    /** Signs `sessions` out at account, then lets the user pick an account */
-    | { type: "sign-out"; sessions: SignOutSession[] }
+    /** Creates an account */
+    | { type: "sign-up" }
+    /**
+     * Signs `sessions` out at account, then lets the user pick an account.
+     * With `all`, account revokes them too, for every account, and with
+     * `clearDeviceRecovery` it deletes its device recovery data of their
+     * users.
+     */
+    | {
+          type: "sign-out";
+          sessions: SignOutSession[];
+          all?: boolean;
+          clearDeviceRecovery?: boolean;
+      }
     /**
      * The API no longer accepts the session `localId`: account forks it again
      * if it still has it, otherwise the user signs in again, as `email` if
@@ -96,11 +119,15 @@ const getIntentParameters = (
             return { forkType: "switch" };
         case "add-account":
             return { forkType: "login" };
+        case "sign-up":
+            return { forkType: "signup" };
         case "sign-out":
             return {
                 forkType: "switch",
                 reason: "signout",
                 sessions: intent.sessions,
+                signOutAll: intent.all,
+                clearDeviceRecovery: intent.clearDeviceRecovery,
             };
         case "reauthorize":
             return {
@@ -191,6 +218,18 @@ export class AuthorizeParameters {
             searchParams.append(
                 AccountAuthorizeQueryParameters.PayloadType,
                 "offline",
+            );
+        }
+        if (options.signOutAll) {
+            searchParams.append(
+                AccountAuthorizeQueryParameters.SignOutType,
+                "all",
+            );
+        }
+        if (options.clearDeviceRecovery) {
+            searchParams.append(
+                AccountAuthorizeQueryParameters.ClearDeviceRecovery,
+                "true",
             );
         }
         const hashParams = new URLSearchParams();
@@ -299,6 +338,7 @@ export const AuthorizeCallbackQueryParameters = {
     Trusted: "tr",
     Selector: "selector",
     PayloadVersion: "pv",
+    Source: "source",
 };
 
 interface AuthorizeCallbackParametersDto {
@@ -309,6 +349,7 @@ interface AuthorizeCallbackParametersDto {
     trusted: boolean;
     /** Only 3 can be decrypted */
     payloadVersion: number;
+    source: SessionSource;
 }
 
 export class AuthorizeCallbackParameters {
@@ -356,6 +397,13 @@ export class AuthorizeCallbackParameters {
                 persistent: persistent === "1",
                 trusted: trusted === "1",
                 payloadVersion: payloadVersion === "3" ? 3 : 1,
+                source: toSessionSource(
+                    Number(
+                        searchParams.get(
+                            AuthorizeCallbackQueryParameters.Source,
+                        ),
+                    ),
+                ),
             });
         } catch {
             return null;
@@ -581,6 +629,7 @@ export class AuthorizeClient {
                 persistent: authorizeCallbackParameters.dto.persistent,
                 trusted: authorizeCallbackParameters.dto.trusted,
                 accessTypeMask: getForkSelectorDto.AccessType,
+                source: authorizeCallbackParameters.dto.source,
                 keyPassword: payloadResult.keyPassword,
                 // Only for apps that asked for it, which then keep it
                 ...(this.#offlineKey &&

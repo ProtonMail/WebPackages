@@ -99,7 +99,7 @@ if (result.type === "unauthorized") {
 }
 ```
 
-`result.session.keyPassword` unlocks the user's keys, if the app needs them.
+`result.session.keyPassword` unlocks the user's keys, if the app needs them. `result.session.source` is how the user signed in, e.g. `SessionSource.Saml` with SSO, from `./session/session-source.ts`.
 
 `session.get` rejects with a `GetSessionError` when it can't get an answer, e.g. when the API answers 503 or the user is offline. Its `cause` is what went wrong. It doesn't mean the user is signed out, so show an error the user can retry from instead of sending them to account.
 
@@ -153,7 +153,19 @@ const nextUrl = await accountClient.session.signOut({
 window.location.assign(nextUrl);
 ```
 
-When the API no longer accepts the session, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }` instead: the session is dropped without revoking it, and the user signs in again. Pass `email` too, if the app knows it, so account signs in as the same user.
+Pass `all: true` to sign out of every account, e.g. from an account switcher: every session saved here is revoked, and account revokes every one it has. Pass `clearDeviceRecovery: true` for account to delete its device recovery data of the users too.
+
+When the API no longer accepts the session, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }` instead: the session is dropped without revoking it, and account forks it again if it still has it, otherwise the user signs in again. Pass `email` too, if the app knows it, so account signs in as the same user.
+
+To delete what the app keeps for a user, e.g. a search index, once their session leaves the app: signed out, no longer accepted by the API, or replaced by another user's session:
+
+```ts
+accountClient.session.onRemoved(async ({ userId }) => {
+    await deleteUserData(userId);
+});
+```
+
+It's called in the tab that removed the session, which waits for it, e.g. before navigating to account.
 
 ## Switch or add an account
 
@@ -163,7 +175,7 @@ window.location.assign(
 );
 ```
 
-`{ type: "add-account" }` signs in to another account. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
+`{ type: "add-account" }` signs in to another account, and `{ type: "sign-up" }` creates one. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
 
 To list the other signed-in accounts, e.g. in an account menu:
 

@@ -90,6 +90,7 @@ const getResumeReason = (code: SessionErrorCode): ResumeIntent["reason"] => {
 const isSameSession = (existing: Session, { session }: PulledFork) =>
     existing.userId === session.userId &&
     existing.accessTypeMask === session.accessTypeMask &&
+    existing.source === session.source &&
     existing.persistent === session.persistent &&
     existing.trusted === session.trusted &&
     existing.keyPassword === session.keyPassword;

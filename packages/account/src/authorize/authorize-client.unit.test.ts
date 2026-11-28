@@ -8,6 +8,7 @@ import {
     vi,
 } from "vitest";
 import { ServiceType } from "@protontech/fetch/policy.ts";
+import { SessionSource } from "../session/session-source.ts";
 import {
     AuthorizeCallbackParameters,
     AuthorizeClient,
@@ -268,6 +269,7 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
     it.each<[AuthorizeIntent, Record<string, string>]>([
         [{ type: "switch" }, { t: "1" }],
         [{ type: "add-account" }, { t: "3" }],
+        [{ type: "sign-up" }, { t: "2" }],
         [
             { type: "sign-out", sessions: [{ localId: 1, userId: "user-id" }] },
             { t: "1", reason: "signout" },
@@ -288,6 +290,23 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
             expect(searchParams.get(name)).toBe(parameters[name] ?? null);
         }
     });
+
+    it.each([
+        [{}, null, null],
+        [{ all: true, clearDeviceRecovery: true }, "all", "true"],
+    ])(
+        "signs out at account with %o as type %o and clear-recovery %o",
+        (options, type, clearRecovery) => {
+            const { searchParams } = makeAuthorizeClient().getAuthorizeLink({
+                type: "sign-out",
+                sessions: [{ localId: 1, userId: "user-id" }],
+                ...options,
+            });
+
+            expect(searchParams.get("type")).toBe(type);
+            expect(searchParams.get("clear-recovery")).toBe(clearRecovery);
+        },
+    );
 
     it("signs the sessions out at account, by local id and user id as account reads them", () => {
         const url = makeAuthorizeClient().getAuthorizeLink({
@@ -349,7 +368,7 @@ describe("AuthorizeClient.parseCallbackUrl", () => {
     it("reads the fork from account's callback", () => {
         expect(
             getDto(
-                `/login${hash({ state: "state", p: "1", tr: "0", pv: "3" })}`,
+                `/login${hash({ state: "state", p: "1", tr: "0", pv: "3", source: "1" })}`,
             ),
         ).toEqual({
             state: "state",
@@ -358,7 +377,19 @@ describe("AuthorizeClient.parseCallbackUrl", () => {
             persistent: true,
             trusted: false,
             payloadVersion: 3,
+            source: 1,
         });
+    });
+
+    it.each([
+        ["3", 3],
+        ["", 0],
+        ["4", 0],
+        ["x", 0],
+        // As a number, as the clients repo reads it
+        ["01", 1],
+    ])("reads source %o as %o, Proton when unknown", (source, expected) => {
+        expect(getDto(`/login${hash({ source })}`)?.source).toBe(expected);
     });
 
     it.each([
@@ -410,6 +441,7 @@ describe("AuthorizeClient.pullFork", () => {
             persistent: false,
             trusted: false,
             payloadVersion: 3,
+            source: 0,
         });
 
         await expect(
@@ -438,8 +470,11 @@ describe("AuthorizeClient.pullFork", () => {
     });
 });
 
-describe("AuthorizeClient.pullFork access type", () => {
-    const pullFork = (forkDto: Record<string, unknown>) => {
+describe("AuthorizeClient.pullFork access type and source", () => {
+    const pullFork = (
+        forkDto: Record<string, unknown>,
+        source: SessionSource = SessionSource.Proton,
+    ) => {
         const fetch = vi.fn<(request: Request) => Promise<Response>>(() =>
             Promise.resolve(
                 Response.json({
@@ -463,6 +498,7 @@ describe("AuthorizeClient.pullFork access type", () => {
                 persistent: false,
                 trusted: false,
                 payloadVersion: 3,
+                source,
             }),
         );
     };
@@ -473,6 +509,12 @@ describe("AuthorizeClient.pullFork access type", () => {
             accessToken: "access-token",
             refreshToken: "refresh-token",
         });
+    });
+
+    it("returns the source account sent with the fork", async () => {
+        await expect(
+            pullFork({ AccessType: 0 }, SessionSource.Saml),
+        ).resolves.toMatchObject({ session: { source: SessionSource.Saml } });
     });
 });
 
@@ -509,6 +551,7 @@ describe("AuthorizeClient offline key", () => {
                 persistent: false,
                 trusted: false,
                 payloadVersion: 3,
+                source: 0,
             }),
         );
     };
@@ -561,6 +604,7 @@ describe("AuthorizeClient failed requests", () => {
                         persistent: false,
                         trusted: false,
                         payloadVersion: 3,
+                        source: 0,
                     }),
                 ),
             );
@@ -583,6 +627,7 @@ describe("AuthorizeClient failed requests", () => {
                 persistent: true,
                 trusted: false,
                 accessTypeMask: 0,
+                source: 0,
                 keyPassword: "key-password",
             },
             accessToken: "access-token",
@@ -599,6 +644,7 @@ describe("AuthorizeClient failed requests", () => {
                         persistent: false,
                         trusted: false,
                         payloadVersion: 3,
+                        source: 0,
                     }),
                 ),
             ),
@@ -626,6 +672,7 @@ describe("AuthorizeClient failed requests", () => {
                         persistent: true,
                         trusted: false,
                         accessTypeMask: 0,
+                        source: 0,
                         keyPassword: "key-password",
                     },
                     accessToken: "access-token",
@@ -648,6 +695,7 @@ describe("AuthorizeClient fork session", () => {
             persistent: true,
             trusted: false,
             accessTypeMask: 0,
+            source: 0,
             keyPassword: "key-password",
         },
         accessToken: "access-token",

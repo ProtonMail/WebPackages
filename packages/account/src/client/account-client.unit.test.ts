@@ -46,15 +46,19 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const makeAccountClient = () => {
+const makeAccountClient = (iaasLocalIds?: number[]) => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>(() =>
         Promise.resolve(new Response(null, { status: 200 })),
     );
     const accountClient = new AccountClient({
         fetch: fetch as unknown as typeof window.fetch,
-        // Without an iaas cookie
+        // Without an iaas cookie, unless given
         cookieStorage: {
-            getCookie: () => undefined,
+            getCookie: () =>
+                iaasLocalIds &&
+                new TextEncoder()
+                    .encode(JSON.stringify(iaasLocalIds))
+                    .toBase64({ alphabet: "base64url" }),
             setCookie: () => {},
         } as unknown as CookieStorage,
         url: new URL("https://calendar.proton.me/u/0/"),
@@ -276,9 +280,38 @@ describe("AccountClient.authorize.getLink", () => {
     });
 });
 
+describe("AccountClient.session.onRemoved", () => {
+    it("hears accounts.list drop a saved session the API no longer accepts", async () => {
+        const realSetTimeout = globalThis.setTimeout;
+        // The cleanup waits 2s after each session it checks
+        vi.stubGlobal("setTimeout", (callback: () => void) =>
+            realSetTimeout(callback, 0),
+        );
+        const { accountClient, fetch } = makeAccountClient();
+        fetch.mockImplementation((request) =>
+            Promise.resolve(
+                request.url === "/auth/v4/sessions/local"
+                    ? Response.json({ Sessions: [] })
+                    : new Response(null, { status: 401 }),
+            ),
+        );
+        await saveSession(4);
+        const removed = new Promise((resolve) => {
+            accountClient.session.onRemoved(resolve);
+        });
+
+        expect(await accountClient.accounts.list()).toEqual([]);
+
+        expect(await removed).toEqual({ localId: 4, userId: "user-4" });
+        expect(await new SessionDb().get(4)).toBeUndefined();
+    });
+});
+
 describe("AccountClient.session.signOut", () => {
     it("revokes the session and signs its user out at account", async () => {
         const { accountClient, fetch } = makeAccountClient();
+        const removed = vi.fn();
+        accountClient.session.onRemoved(removed);
         await saveSession(4);
 
         const url = await accountClient.session.signOut({
@@ -287,6 +320,10 @@ describe("AccountClient.session.signOut", () => {
         });
 
         expect(await new SessionDb().get(4)).toBeUndefined();
+        expect(removed).toHaveBeenCalledExactlyOnceWith({
+            localId: 4,
+            userId: "user-4",
+        });
         const request = fetch.mock.calls[0]?.[0];
         expect(request?.method).toBe("DELETE");
         expect(request?.headers.get("x-pm-uid")).toBe("uid-4");
@@ -298,6 +335,83 @@ describe("AccountClient.session.signOut", () => {
         expect(
             AuthorizeState.read(url.searchParams.get("state") ?? ""),
         ).toEqual(new AuthorizeState(null, "fork-secret"));
+    });
+
+    it("clears account's device recovery data if asked", async () => {
+        const { accountClient } = makeAccountClient();
+        await saveSession(4);
+
+        const url = await accountClient.session.signOut({
+            type: "signOut",
+            localId: 4,
+            clearDeviceRecovery: true,
+        });
+
+        expect(url.searchParams.get("clear-recovery")).toBe("true");
+        expect(url.searchParams.has("type")).toBe(false);
+    });
+
+    it("signs every account out: revokes those saved here, and has account revoke the ones it lists", async () => {
+        const { accountClient, fetch } = makeAccountClient([4, 5, 6]);
+        fetch.mockImplementation((request) =>
+            Promise.resolve(
+                request.url === "/auth/v4/sessions/local"
+                    ? Response.json({
+                          Sessions: [4, 6].map((localId) => ({
+                              LocalID: localId,
+                              UserID: `user-${localId}`,
+                          })),
+                      })
+                    : new Response(null, { status: 200 }),
+            ),
+        );
+        await saveSession(4);
+        await saveSession(5);
+
+        const url = await accountClient.session.signOut({
+            type: "signOut",
+            localId: 4,
+            all: true,
+        });
+
+        expect(await new SessionDb().getAll()).toEqual([]);
+        expect(
+            fetch.mock.calls
+                .map(([request]) => request)
+                .filter(({ method }) => method === "DELETE")
+                .map(({ headers }) => headers.get("x-pm-uid") ?? "")
+                .sort((a, b) => a.localeCompare(b)),
+        ).toEqual(["uid-4", "uid-5"]);
+        expect(url.searchParams.get("reason")).toBe("signout");
+        expect(url.searchParams.get("type")).toBe("all");
+        expect(url.searchParams.has("clear-recovery")).toBe(false);
+        expect(getSignedOutSessions(url)).toEqual([
+            { l: 4, id: "user-4" },
+            { l: 5, id: "user-5" },
+            { l: 6, id: "user-6" },
+        ]);
+    });
+
+    it("signs every account saved here out when account's list can't be had", async () => {
+        const { accountClient, fetch } = makeAccountClient([4]);
+        fetch.mockImplementation((request) =>
+            request.url === "/auth/v4/sessions/local"
+                ? Promise.reject(new TypeError("Failed to fetch"))
+                : Promise.resolve(new Response(null, { status: 200 })),
+        );
+        await saveSession(4);
+
+        const url = await accountClient.session.signOut({
+            type: "signOut",
+            localId: 4,
+            all: true,
+            clearDeviceRecovery: true,
+        });
+
+        expect(await new SessionDb().get(4)).toBeUndefined();
+        expect(getSignedOutSessions(url)).toEqual([{ l: 4, id: "user-4" }]);
+        expect(url.searchParams.get("type")).toBe("all");
+        expect(url.searchParams.get("clear-recovery")).toBe("true");
     });
 
     it("still signs out at account without the session", async () => {

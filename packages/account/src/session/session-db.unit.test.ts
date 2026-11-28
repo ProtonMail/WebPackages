@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { SessionDb } from "./session-db.ts";
@@ -53,25 +53,32 @@ describe("SessionDb connections", () => {
     });
 });
 
-describe("SessionDb access type", () => {
-    it("reads a session saved without an access type as a self session", async () => {
+describe("SessionDb access type and source", () => {
+    it("reads a session saved without them as a self session signed in with Proton", async () => {
         const db = new SessionDb();
-        const { accessTypeMask: _, ...data } = makeDbDto(1).data;
+        const { accessTypeMask: _, source: __, ...data } = makeDbDto(1).data;
         await db.save({ ...makeDbDto(1), data } as unknown as SessionDbDto);
 
-        expect((await db.get(1))?.data.accessTypeMask).toBe(0);
-        expect((await db.getAllByLastUse())[0]?.data.accessTypeMask).toBe(0);
-        expect((await db.getAll())[0]?.data.accessTypeMask).toBe(0);
+        for (const dto of [
+            await db.get(1),
+            (await db.getAllByLastUse())[0],
+            (await db.getAll())[0],
+        ]) {
+            expect(dto?.data).toMatchObject({ accessTypeMask: 0, source: 0 });
+        }
     });
 
-    it("keeps a saved access type", async () => {
+    it("keeps a saved access type and source", async () => {
         const db = new SessionDb();
         await db.save({
             ...makeDbDto(1),
-            data: { ...makeDbDto(1).data, accessTypeMask: 1 },
+            data: { ...makeDbDto(1).data, accessTypeMask: 1, source: 1 },
         });
 
-        expect((await db.get(1))?.data.accessTypeMask).toBe(1);
+        expect((await db.get(1))?.data).toMatchObject({
+            accessTypeMask: 1,
+            source: 1,
+        });
     });
 });
 
@@ -88,6 +95,61 @@ describe("SessionDb.delete", () => {
         const db = new SessionDb();
         // Should not throw
         await expect(db.delete(makeDbDto(99))).resolves.toBeUndefined();
+    });
+});
+
+describe("SessionDb.onRemoved", () => {
+    it("tells when a session is deleted, and waits for the listeners", async () => {
+        const db = new SessionDb();
+        const calls: string[] = [];
+        db.onRemoved(async (session) => {
+            await Promise.resolve();
+            calls.push(`removed ${session.localId} ${session.userId}`);
+        });
+        db.onRemoved(() => {
+            throw new Error("a listener's own failure");
+        });
+        await db.save(makeDbDto(2));
+
+        await db.delete(makeDbDto(2));
+        calls.push("deleted");
+
+        expect(calls).toEqual(["removed 2 user-2", "deleted"]);
+    });
+
+    it("tells when another user's session is saved over one, not the same user's", async () => {
+        const db = new SessionDb();
+        const listener = vi.fn();
+        db.onRemoved(listener);
+        await db.save(makeDbDto(1));
+
+        await db.save({
+            ...makeDbDto(1),
+            data: { ...makeDbDto(1).data, uid: "new" },
+        });
+        await db.setLastUsed(1, 2000);
+        expect(listener).not.toHaveBeenCalled();
+
+        await db.save({
+            ...makeDbDto(1),
+            data: { ...makeDbDto(1).data, userId: "other-user" },
+        });
+        expect(listener).toHaveBeenCalledExactlyOnceWith({
+            localId: 1,
+            userId: "user-1",
+        });
+    });
+
+    it("stops telling once the listener is removed", async () => {
+        const db = new SessionDb();
+        const listener = vi.fn();
+        const stop = db.onRemoved(listener);
+        await db.save(makeDbDto(1));
+
+        stop();
+        await db.delete(makeDbDto(1));
+
+        expect(listener).not.toHaveBeenCalled();
     });
 });
 

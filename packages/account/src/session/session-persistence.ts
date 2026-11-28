@@ -6,6 +6,7 @@ import { generateClientKey, importClientKey } from "./client-key.ts";
 import { encryptKeyPassword } from "./key-password-crypto.ts";
 import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
+import type { SessionSource } from "./session-source.ts";
 import { type OfflineKey, encryptOfflineKey } from "./offline-key.ts";
 import { decryptSession, toSession } from "./decrypt-session.ts";
 
@@ -22,6 +23,8 @@ export interface SaveSessionParams {
     persistent: boolean;
     trusted: boolean;
     accessTypeMask: SessionAccessTypeMask;
+    /** How the user signed in, e.g. with SSO */
+    source: SessionSource;
     keyPassword: string;
     /**
      * From a sign-in with a password, for apps that ask account for it, see
@@ -268,6 +271,7 @@ export class SessionPersistence {
                 persistent: data.persistent,
                 trusted: data.trusted,
                 accessTypeMask: data.accessTypeMask,
+                source: data.source,
                 payload: await encryptKeyPassword(key, data.keyPassword),
                 ...(data.offlineKey && {
                     offlineKey: await encryptOfflineKey(data.offlineKey, key),

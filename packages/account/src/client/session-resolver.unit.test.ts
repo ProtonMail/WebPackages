@@ -51,6 +51,7 @@ function makeSessionDto(localId = 1): Session {
         persistent: true,
         trusted: true,
         accessTypeMask: 0,
+        source: 0,
         keyPassword: "kp",
         clientKey: "ck",
     };
@@ -64,6 +65,7 @@ function makeSaveParams(localId = 1): SaveSessionParams {
         persistent: true,
         trusted: false,
         accessTypeMask: 0,
+        source: 0,
         keyPassword: "kp",
     };
 }
@@ -442,6 +444,8 @@ describe("handleCallback", () => {
         it.each([
             ["another user's", { userId: "other-user" }],
             ["an admin access", { accessTypeMask: 1 }],
+            // Saved before sources were, so read as Proton
+            ["another source's", { source: 1 as const }],
             ["a non-persistent", { persistent: false }],
             ["a trusted", { trusted: true }],
             ["a pre-password-change", { keyPassword: "old-kp" }],

@@ -1,6 +1,6 @@
 # @protontech/account
 
-Gets a signed-in Proton session for a web app. The user signs in at account (`account.proton.me`), and account forks the session back to the app.
+Gets a signed-in Proton session for a web app. The user signs in at account (`account.proton.me`), which forks the session back to the app.
 
 ## Get a session
 
@@ -18,17 +18,15 @@ import { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { getRootDomain } from "@protontech/web-utils/url.ts";
 
 const url = new URL(window.location.href);
-// Splits e.g. /u/1/inbox into localId 1 and /inbox
+// /u/1/inbox is local id 1 at /inbox
 const localIdUrl = LocalIdUrl.fromUrl(url);
 
-// Set once session.get returns a session
 let localId: number | undefined;
 let signingOut = false;
 
-// The API no longer accepts the session: drop it and sign in again
+// The API no longer accepts the session. Until session.get returns, it handles
+// that itself, and a burst of 401s signs out once.
 const handleSessionExpired = async () => {
-    // Before session.get returns, it handles a bad session itself. A burst of
-    // 401s signs out once.
     if (localId === undefined || signingOut) {
         return;
     }
@@ -47,11 +45,9 @@ const protonFetch = new ProtonFetch({
     middlewares: [
         originMiddleware,
         headerMiddleware,
-        // Sends how urgent the request is, as the `priority` header
         createPriorityMiddleware(),
-        // Retries 429, 503, and other 5xx for idempotent methods
         createRetryMiddleware(),
-        // Refreshes expired tokens, and calls handleSessionExpired when that fails
+        // Calls handleSessionExpired when refreshing the tokens fails
         createRefreshMiddleware(handleSessionExpired),
         timeoutMiddleware,
     ],
@@ -72,100 +68,48 @@ const accountClient = new AccountClient({
 const result = await accountClient.session.get({
     url: localIdUrl.url,
     localId: localIdUrl.localId,
-    // Comes back with the session if the user has to go through account
+    // Comes back with the session if the user goes through account
     data: { href: localIdUrl.url.href },
 });
 
 if (result.type === "unauthorized") {
-    // No session: account signs the user in and sends them back to /login
     window.location.assign(result.authorizeUrl);
 } else {
     localId = result.session.localId;
     protonFetch.setUid(result.session.uid);
 
-    // Leave /login, back to where the user was
-    // `data` only comes back from account, so on a reload stay where the user is
+    // Back to where the user was, off /login, whose hash holds the fork's key
     const returnUrl = new URL(result.data?.href ?? localIdUrl.url.href);
     if (returnUrl.pathname === "/login") {
-        // The hash holds the fork's key
         returnUrl.pathname = "/";
         returnUrl.hash = "";
     }
     returnUrl.pathname = `/u/${localId}${returnUrl.pathname}`;
     history.replaceState(null, "", returnUrl);
-
-    // Authenticated API calls now work
-    const response = await protonFetch.fetch(new Request("/core/v4/users"));
 }
 ```
 
-`result.session.keyPassword` unlocks the user's keys, if the app needs them. `result.session.source` is how the user signed in, e.g. `SessionSource.Saml` with SSO, from `./session/session-source.ts`.
+`result.session` also has `keyPassword`, which unlocks the user's keys, and `source`, how the user signed in (`SessionSource`, from `./session/session-source.ts`).
 
-`session.get` rejects with a `GetSessionError` when it can't get an answer, e.g. when the API answers 503 or the user is offline. Its `cause` is what went wrong. It doesn't mean the user is signed out, so show an error the user can retry from instead of sending them to account.
+`session.get` rejects with a `GetSessionError` when it gets no usable answer, e.g. a 503 or offline, and `cause` says which. The user isn't signed out, so show an error they can retry from.
 
-If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `session.get` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
+If neither the app nor account has `localId` (account's `iaas` cookie doesn't list it, e.g. an old bookmark), `session.get` falls back to a saved session that works and that account has, this tab's own first, then the last used. So take the local id from the session it returns, not from the URL. Without `localId` it does that straight away, and the app can keep the local id wherever it wants, without `/u/<localId>` URLs. With `email`, e.g. from `?email=`, and no local id, it goes to account instead, which picks the account with that address.
 
-Pass `email`, e.g. from `?email=`, to get the account with that address. Without a local ID, `session.get` then sends the user to account, which picks the signed-in account with that address, rather than resuming the last used session, which may be another account. With a local ID, `email` only reaches account when no session can be resumed.
-
-The app must serve:
-
-- `/api` on its own origin, proxied to the Proton API. The session lives in cookies set on that origin.
-- `/login`, where account sends the user back with the fork in the URL hash, or `redirectUrl`'s path if it isn't `/`. Serve the app there too, and call `session.get` as above.
-
-`app` must be an app account knows: account uses it to find where to send the user back. On `localhost`, the example uses production account, so `/api` must proxy to the production API. Pass `redirectUrl: new URL("/", url.origin)` too, so account sends the user back to `localhost`.
-
-### Without `/u/<localId>` URLs
-
-`localId` is optional. Without it, `session.get` returns a session account has that still works, this tab's own first, then the most recently used, and the app keeps the local ID wherever it wants, or not at all:
-
-```ts
-const url = new URL(window.location.href);
-
-const result = await accountClient.session.get({
-    url,
-    data: { href: url.href },
-});
-
-if (result.type === "unauthorized") {
-    window.location.assign(result.authorizeUrl);
-} else {
-    localId = result.session.localId;
-    protonFetch.setUid(result.session.uid);
-
-    const returnUrl = new URL(result.data?.href ?? url.href);
-    if (returnUrl.pathname === "/login") {
-        returnUrl.pathname = "/";
-        returnUrl.hash = "";
-    }
-    history.replaceState(null, "", returnUrl);
-}
-```
-
-Pass `localId` again to get a specific session, e.g. one the user picked.
+The app must serve `/api` on its own origin, proxied to the Proton API, since the session lives in cookies there. It must also serve itself at `/login`, where account sends the fork in the URL hash, or at `redirectUrl`'s path if that isn't `/`. `app` must be an app account knows. On `localhost` the example uses production account, so proxy `/api` to the production API and pass `redirectUrl: new URL("/", url.origin)`.
 
 ## Sign out
 
 ```ts
-const nextUrl = await accountClient.session.signOut({
-    type: "signOut",
-    localId,
-});
-window.location.assign(nextUrl);
+window.location.assign(
+    await accountClient.session.signOut({ type: "signOut", localId }),
+);
 ```
 
-Pass `all: true` to sign out of every account, e.g. from an account switcher: every session saved here is revoked, and account revokes every one it has. Pass `clearDeviceRecovery: true` for account to delete its device recovery data of the users too.
+`all: true` signs out of every account: the sessions saved here are revoked, and account revokes the rest. `clearDeviceRecovery: true` also has account delete its device recovery data of those users.
 
-When the API no longer accepts the session, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }` instead: the session is dropped without revoking it, and account forks it again if it still has it, otherwise the user signs in again. Pass `email` too, if the app knows it, so account signs in as the same user.
+On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }`: the session is dropped without revoking it, and account forks it back if it still has it. Otherwise the user signs in again, as `email` if the app passes it.
 
-To delete what the app keeps for a user, e.g. a search index, once their session leaves the app: signed out, no longer accepted by the API, or replaced by another user's session:
-
-```ts
-accountClient.session.onRemoved(async ({ userId }) => {
-    await deleteUserData(userId);
-});
-```
-
-It's called in the tab that removed the session, which waits for it, e.g. before navigating to account.
+`accountClient.session.onRemoved(({ localId, userId }) => …)` is called when a user's session leaves the app: signed out, refused by the API, or replaced at its local id by another user's session. Use it e.g. to delete the user's search index. It runs in the tab that removed the session, which waits for it, and it returns a function that stops it.
 
 ## Switch or add an account
 
@@ -175,23 +119,13 @@ window.location.assign(
 );
 ```
 
-`{ type: "add-account" }` signs in to another account, and `{ type: "sign-up" }` creates one. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
+`{ type: "add-account" }` and `{ type: "sign-up" }` work the same way. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
 
-To list the other signed-in accounts, e.g. in an account menu:
-
-```ts
-const otherSessions = (await accountClient.accounts.list()).filter(
-    (session) => session.LocalID !== localId,
-);
-// Link each to `/u/${session.LocalID}/`, labelled with session.DisplayName
-// or session.PrimaryEmail
-```
-
-`accounts.list` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.
+`accountClient.accounts.list()` returns the signed-in sessions this app knows, the current one included, e.g. for an account menu: link each to `/u/${session.LocalID}/`, labelled with `DisplayName` or `PrimaryEmail`. It asks the API only when those sessions change, so it's cheap to call whenever the menu opens.
 
 ## Sessions saved by the clients repo
 
-The apps in the clients repo save their sessions in localStorage, as `ps-<localId>`. An app that replaces one of them on the same origin can read those, e.g. to keep its users signed in:
+The clients repo's apps save their sessions in localStorage as `ps-<localId>`. An app that replaces one of them on the same origin can read them, e.g. to keep its users signed in:
 
 ```ts
 import {
@@ -200,9 +134,8 @@ import {
 } from "@protontech/account/legacy/legacy-session-storage.ts";
 
 const legacySession = new LegacySessionStorage().get(localId);
-// With the client key from `GET /auth/v4/sessions/local/key`, with the
-// session's UID in `x-pm-uid`
+// clientKey: from GET /auth/v4/sessions/local/key, with the session's uid in x-pm-uid
 const session = await decryptLegacySession(legacySession, clientKey);
 ```
 
-It reads every format the clients repo has written since 2020, as the clients repo's own reader does, and only reads: the entries stay for the clients repo's apps, e.g. after a rollback. `list()` returns them all.
+It reads every format the clients repo has written since 2020, as its own reader does, and leaves the entries in place, e.g. for a rollback. `list()` returns them all.

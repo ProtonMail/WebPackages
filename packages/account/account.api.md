@@ -736,7 +736,7 @@ import type {
     GetSessionResult,
     SessionResolver,
 } from "./session-resolver.ts";
-export type SignOutOptions =
+export type SignOutOptions<T = null> =
     /**
      * The user signs out: the session is revoked, then signed out at account.
      * With `all`, every account this app and account know is, and with
@@ -752,12 +752,14 @@ export type SignOutOptions =
     /**
      * The API no longer accepts the session: it's dropped, and account forks
      * it again if it still has it, otherwise the user signs in again, as
-     * `email` if known
+     * `email` if known. `data` is kept in this tab, and `session.get`
+     * returns it with the session, e.g. to go back to where the user was.
      */
     | {
           type: "unauthorized";
           localId: number;
           email?: string;
+          data?: T;
       };
 /** This app's session */
 export declare class SessionClient {
@@ -785,7 +787,7 @@ export declare class SessionClient {
      * Signs the session out of this app, and returns where to send the user
      * next: navigate to it in this tab.
      */
-    signOut(options: SignOutOptions): Promise<URL>;
+    signOut<T = null>(options: SignOutOptions<T>): Promise<URL>;
     /**
      * Calls `listener` when a user's saved session leaves this app, in this
      * tab: signed out, no longer accepted by the API, or replaced by another

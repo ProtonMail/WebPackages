@@ -31,8 +31,14 @@ const handleSessionExpired = async () => {
         return;
     }
     signingOut = true;
+    // Comes back with the session once account forks it again
+    const returnUrl = LocalIdUrl.fromUrl(new URL(window.location.href)).url;
     window.location.assign(
-        await accountClient.session.signOut({ type: "unauthorized", localId }),
+        await accountClient.session.signOut({
+            type: "unauthorized",
+            localId,
+            data: { href: returnUrl.href },
+        }),
     );
 };
 
@@ -107,7 +113,7 @@ window.location.assign(
 
 `all: true` signs out of every account: the sessions saved here are revoked, and account revokes the rest. `clearDeviceRecovery: true` also has account delete its device recovery data of those users.
 
-On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }`: the session is dropped without revoking it, and account forks it back if it still has it. Otherwise the user signs in again, as `email` if the app passes it.
+On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }`: the session is dropped without revoking it, and account forks it back if it still has it. Otherwise the user signs in again, as `email` if the app passes it. Its `data` comes back from `session.get`, as there.
 
 `accountClient.session.onRemoved(({ localId, userId }) => …)` is called when a user's session leaves the app: signed out, refused by the API, or replaced at its local id by another user's session. Use it e.g. to delete the user's search index. It runs in the tab that removed the session, which waits for it, and it returns a function that stops it.
 

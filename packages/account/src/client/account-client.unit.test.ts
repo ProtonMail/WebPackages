@@ -612,4 +612,24 @@ describe("AccountClient.session.signOut", () => {
             ).toEqual(new AuthorizeState(null, "fork-secret"));
         },
     );
+
+    it("keeps the data of an unauthorized session for session.get, once account forks it again", async () => {
+        const { accountClient } = makeAccountClient();
+        await saveSession(4);
+
+        const url = await accountClient.session.signOut({
+            type: "unauthorized",
+            localId: 4,
+            data: { href: "https://calendar.proton.me/week" },
+        });
+
+        expect(
+            AuthorizeState.read(url.searchParams.get("state") ?? ""),
+        ).toEqual(
+            new AuthorizeState(
+                { href: "https://calendar.proton.me/week" },
+                "fork-secret",
+            ),
+        );
+    });
 });

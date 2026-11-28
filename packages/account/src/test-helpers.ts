@@ -3,7 +3,7 @@
  * code from importing it.
  */
 import { vi } from "vitest";
-import type { SessionDbDto } from "./session/session-db.ts";
+import type { SessionDbDto } from "./session/session-store.ts";
 
 /**
  * Node's global `Request` rejects the relative URLs the API is called with.

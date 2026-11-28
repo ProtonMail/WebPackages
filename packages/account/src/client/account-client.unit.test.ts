@@ -19,6 +19,7 @@ import { AccountClient } from "./account-client.ts";
 import { GetSessionError, type GetSessionResult } from "./session-resolver.ts";
 import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
+import { LegacySessionStore } from "../legacy/legacy-session-store.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
 import {
     captureRejection,
@@ -96,6 +97,7 @@ describe("AccountClient options", () => {
             app: `proton-${string}`;
             accountUrl: URL;
             redirectUrl?: URL;
+            legacyStorage?: boolean;
         }>();
     });
 });
@@ -173,6 +175,162 @@ describe("AccountClient.session.get from a fork", () => {
                 .filter(({ method }) => method === "DELETE")
                 .map((request) => request.headers.get("x-pm-uid")),
         ).toEqual(["uid-4"]);
+    });
+
+    it("with legacyStorage, saves the session as the clients repo does, restores it from there, and signs it out", async () => {
+        vi.stubGlobal("window", { name: "" });
+        const items = new Map<string, string>();
+        vi.stubGlobal("localStorage", {
+            get length() {
+                return items.size;
+            },
+            key: (index: number) => [...items.keys()][index] ?? null,
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => items.set(key, value),
+            removeItem: (key: string) => items.delete(key),
+        });
+        const { url, pullForkResponse } = await makeFork();
+        // The API keeps the client key the session is saved with
+        let clientKey: string | undefined;
+        const fetch = vi.fn((request: Request) => {
+            const route = `${request.method} ${request.url}`;
+            if (route === "get /auth/v4/sessions/forks/selector") {
+                return Promise.resolve(Response.json(pullForkResponse));
+            }
+            if (route === "put /auth/v4/sessions/local/key") {
+                clientKey = (
+                    JSON.parse(request.body as unknown as string) as {
+                        Key: string;
+                    }
+                ).Key;
+            }
+            if (route === "get /auth/v4/sessions/local/key") {
+                return Promise.resolve(Response.json({ ClientKey: clientKey }));
+            }
+            return Promise.resolve(Response.json({}));
+        });
+        const makeClient = (url: URL) =>
+            new AccountClient({
+                fetch: fetch as unknown as typeof window.fetch,
+                cookieStorage: {
+                    getCookie: () => undefined,
+                    setCookie: () => {},
+                } as unknown as CookieStorage,
+                url,
+                app: "proton-calendar",
+                accountUrl: new URL("https://account.proton.me"),
+                legacyStorage: true,
+            });
+
+        const forked = await makeClient(url).session.get({ url, data: null });
+
+        expect(forked.type).toBe("authenticated");
+        expect(JSON.parse(items.get("ps-4") ?? "")).toMatchObject({
+            UID: "fork-uid",
+            UserID: "user-4",
+            payloadVersion: 3,
+            payloadType: "default",
+        });
+        expect(items.get("llid")).toBe("4");
+        expect(await new SessionDb().getAll()).toEqual([]);
+
+        // Another tab, without this one's tab cache
+        vi.stubGlobal("window", { name: "" });
+        const tabUrl = new URL("https://calendar.proton.me/u/4/");
+        const tab = makeClient(tabUrl);
+        const restored = await tab.session.get({
+            url: tabUrl,
+            localId: 4,
+            data: null,
+        });
+
+        expect(
+            restored.type === "authenticated" && restored.session,
+        ).toMatchObject({
+            localId: 4,
+            uid: "fork-uid",
+            keyPassword: "key-password",
+        });
+        // From ps-4, with the client key the API kept
+        expect(
+            fetch.mock.calls.filter(
+                ([request]) =>
+                    `${request.method} ${request.url}` ===
+                    "get /auth/v4/sessions/local/key",
+            ),
+        ).toHaveLength(1);
+        await tab.session.signOut({ type: "signOut", localId: 4 });
+        expect(items.has("ps-4")).toBe(false);
+    });
+});
+
+describe("AccountClient with legacyStorage", () => {
+    it("falls back to the last used session only, as the clients repo does", async () => {
+        vi.stubGlobal("window", { name: "" });
+        const items = new Map<string, string>();
+        const storage = {
+            get length() {
+                return items.size;
+            },
+            key: (index: number) => [...items.keys()][index] ?? null,
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => items.set(key, value),
+            removeItem: (key: string) => items.delete(key),
+        } as unknown as Storage;
+        vi.stubGlobal("localStorage", storage);
+        const clientKey = generateKey();
+        const store = new LegacySessionStore({ storage });
+        for (const localId of [4, 5]) {
+            await store.save({
+                data: {
+                    localId,
+                    uid: `uid-${localId}`,
+                    userId: `user-${localId}`,
+                    persistent: true,
+                    trusted: false,
+                    accessTypeMask: 0,
+                    source: 0,
+                    ...(await store.encryptSecrets(await importKey(clientKey), {
+                        keyPassword: "key-password",
+                    })),
+                },
+                meta: { persistedAt: localId, usedAt: localId },
+            });
+        }
+        items.set("llid", "5");
+        // Session 5, the last used, is gone from account and the API
+        const fetch = vi.fn((request: Request) =>
+            Promise.resolve(
+                request.headers.get("x-pm-uid") === "uid-5"
+                    ? new Response(null, { status: 401 })
+                    : Response.json({ ClientKey: clientKey.toBase64() }),
+            ),
+        );
+        const url = new URL("https://calendar.proton.me/");
+        const accountClient = new AccountClient({
+            fetch: fetch as unknown as typeof window.fetch,
+            cookieStorage: {
+                getCookie: () =>
+                    new TextEncoder()
+                        .encode(JSON.stringify([4]))
+                        .toBase64({ alphabet: "base64url" }),
+                setCookie: () => {},
+            } as unknown as CookieStorage,
+            url,
+            app: "proton-calendar",
+            accountUrl: new URL("https://account.proton.me"),
+            legacyStorage: true,
+        });
+
+        const result = await accountClient.session.get({ url, data: null });
+
+        // Falling back to every saved session account lists, it'd be 4
+        expect(result.type).toBe("unauthorized");
+        expect(
+            fetch.mock.calls.map(([request]) =>
+                request.headers.get("x-pm-uid"),
+            ),
+        ).toEqual(["uid-5"]);
     });
 });
 

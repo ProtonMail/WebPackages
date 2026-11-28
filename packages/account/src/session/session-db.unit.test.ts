@@ -3,7 +3,7 @@ import "fake-indexeddb/auto";
 import { openDB } from "idb";
 import { SessionDb } from "./session-db.ts";
 import { makeDbDto } from "../test-helpers.ts";
-import type { SessionDbDto } from "./session-db.ts";
+import type { SessionDbDto } from "./session-store.ts";
 
 beforeEach(() => {
     indexedDB = new IDBFactory();
@@ -184,6 +184,15 @@ describe("SessionDb.setLastUsed", () => {
         await db.setLastUsed(1, 9999);
         const loaded = await db.get(1);
         expect(loaded?.meta.persistedAt).toBe(42);
+    });
+
+    it("gives the last used session's local id", async () => {
+        const db = new SessionDb();
+        expect(await db.getLastUsedLocalId()).toBeUndefined();
+        await db.save(makeDbDto(1, 100));
+        await db.save(makeDbDto(2, 50));
+        await db.setLastUsed(2, 9999);
+        expect(await db.getLastUsedLocalId()).toBe(2);
     });
 
     it("makes the session appear as last used", async () => {

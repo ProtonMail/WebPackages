@@ -1,6 +1,6 @@
 import { importClientKey } from "./client-key.ts";
 import type { OfflineKey } from "./offline-key.ts";
-import type { SessionDbDto, SessionStore } from "./session-db.ts";
+import type { SessionDbDto, SessionStore } from "./session-store.ts";
 import type { Session } from "./session-persistence.ts";
 
 export const toSession = (

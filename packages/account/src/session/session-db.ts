@@ -1,43 +1,19 @@
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
-import {
-    type SessionAccessTypeMask,
-    selfAccessTypeMask,
-} from "./access-type.ts";
+import { selfAccessTypeMask } from "./access-type.ts";
 import {
     decryptKeyPassword,
     encryptKeyPassword,
 } from "./key-password-crypto.ts";
-import {
-    type OfflineKey,
-    type OfflineKeyDto,
-    decryptOfflineKey,
-    encryptOfflineKey,
-} from "./offline-key.ts";
+import { decryptOfflineKey, encryptOfflineKey } from "./offline-key.ts";
+import { RemovedSessionListeners } from "./removed-session-listeners.ts";
 import { SessionSource } from "./session-source.ts";
-
-interface DataDbDto {
-    // Session data
-    localId: number;
-    uid: string;
-    persistent: boolean;
-    trusted: boolean;
-    accessTypeMask: SessionAccessTypeMask;
-    source: SessionSource;
-    // User data
-    userId: string;
-    payload: Uint8Array<ArrayBuffer>; // Encrypted data
-    offlineKey?: OfflineKeyDto;
-}
-
-interface MetaDbDto {
-    persistedAt: number;
-    usedAt: number;
-}
-
-export interface SessionDbDto {
-    data: DataDbDto;
-    meta: MetaDbDto;
-}
+import type {
+    DataDbDto,
+    RemovedSessionListener,
+    SessionDbDto,
+    SessionSecrets,
+    SessionStore,
+} from "./session-store.ts";
 
 interface SessionDbSchema extends DBSchema {
     sessions: {
@@ -58,66 +34,7 @@ const withDefaults = (dto: SessionDbDto): SessionDbDto => ({
     },
 });
 
-/** A user's session that left the store */
-type RemovedSessionListener = (session: {
-    localId: number;
-    userId: string;
-}) => void | Promise<void>;
-
-/** A store's `onRemoved` listeners */
-class RemovedSessionListeners {
-    #listeners = new Set<RemovedSessionListener>();
-
-    add(listener: RemovedSessionListener): () => void {
-        this.#listeners.add(listener);
-        return () => {
-            this.#listeners.delete(listener);
-        };
-    }
-
-    /** Waits for the listeners, whose failures are theirs */
-    async notify({ data }: SessionDbDto) {
-        await Promise.allSettled(
-            [...this.#listeners].map(async (listener) => {
-                await listener({ localId: data.localId, userId: data.userId });
-            }),
-        );
-    }
-}
-
-/** What a saved session keeps encrypted with its client key */
-export interface SessionSecrets {
-    keyPassword: string;
-    offlineKey?: OfflineKey;
-}
-
-/**
- * Where sessions are saved, and how their secrets are encrypted there:
- * {@link SessionDb} by default
- */
-export interface SessionStore {
-    getAll(): Promise<SessionDbDto[]>;
-    get(localId: number): Promise<SessionDbDto | undefined>;
-    save(dto: SessionDbDto): Promise<void>;
-    delete(dto: SessionDbDto): Promise<void>;
-    /** The saved sessions, the last used first */
-    getAllByLastUse(): Promise<SessionDbDto[]>;
-    /** Marks the session as used at `date`, if it's still saved */
-    setLastUsed(localId: number, date: number): Promise<void>;
-    /**
-     * Calls `listener` when a user's session leaves the store, through this
-     * instance: deleted, or saved over by another user's session. Returns a
-     * function that stops it.
-     */
-    onRemoved(listener: RemovedSessionListener): () => void;
-    /** `secrets` as this store keeps them, encrypted with the client key */
-    encryptSecrets(
-        key: CryptoKey,
-        secrets: SessionSecrets,
-    ): Promise<Pick<DataDbDto, "payload" | "offlineKey">>;
-    decryptSecrets(key: CryptoKey, data: DataDbDto): Promise<SessionSecrets>;
-}
-
+/** Keeps sessions in IndexedDB */
 export class SessionDb implements SessionStore {
     #removedListeners = new RemovedSessionListeners();
 
@@ -207,6 +124,10 @@ export class SessionDb implements SessionStore {
                 .reverse()
                 .map(withDefaults),
         );
+    }
+
+    async getLastUsedLocalId(): Promise<number | undefined> {
+        return (await this.getAllByLastUse())[0]?.data.localId;
     }
 
     setLastUsed(localId: number, date: number) {

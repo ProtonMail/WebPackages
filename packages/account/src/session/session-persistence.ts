@@ -1,10 +1,7 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
-import {
-    SessionDb,
-    type SessionDbDto,
-    type SessionStore,
-} from "./session-db.ts";
+import { SessionDb } from "./session-db.ts";
+import type { SessionDbDto, SessionStore } from "./session-store.ts";
 import { TabSessionCache, type TabSessionDto } from "./tab-session-cache.ts";
 import { generateClientKey, importClientKey } from "./client-key.ts";
 import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
@@ -200,6 +197,11 @@ export class SessionPersistence {
                   ...localIds.filter((localId) => localId !== tabLocalId),
               ]
             : localIds;
+    }
+
+    /** The local id of the session used last, which may no longer be saved */
+    getLastUsedLocalId(): Promise<number | undefined> {
+        return this.#sessionDb.getLastUsedLocalId();
     }
 
     /** Logs out the session `uid` only, not its parent or siblings */

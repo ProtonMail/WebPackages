@@ -6,6 +6,7 @@ import {
 } from "../authorize/authorize-client.ts";
 import { AuthorizeUrlClient } from "../authorize/authorize-url-client.ts";
 import { SessionDb } from "../session/session-db.ts";
+import { LegacySessionStore } from "../legacy/legacy-session-store.ts";
 import { AccountSessionsCookie } from "../account-sessions/account-sessions-cookie.ts";
 import { TabSessionCache } from "../session/tab-session-cache.ts";
 import { SessionResolver } from "./session-resolver.ts";
@@ -33,11 +34,22 @@ export class AccountClient {
         app,
         accountUrl,
         redirectUrl,
+        legacyStorage = false,
     }: Omit<AuthorizeClientOptions, "offlineKey"> & {
         cookieStorage: CookieStorage;
         url: URL;
+        /**
+         * Keeps sessions where and how the clients repo does, in localStorage
+         * as `ps-<localId>`, instead of in IndexedDB: the clients repo's
+         * version of this app shares them, e.g. while this one replaces it,
+         * and after a rollback. As there, `session.get` then falls back to
+         * the last used session only.
+         */
+        legacyStorage?: boolean;
     }) {
-        const sessionDb = new SessionDb();
+        const sessionDb = legacyStorage
+            ? new LegacySessionStore()
+            : new SessionDb();
         const sessionPersistence = new SessionPersistence({
             fetch,
             sessionDb,
@@ -64,6 +76,7 @@ export class AccountClient {
                 authorizeClient,
                 sessionPersistence,
                 accountSessionsCookie,
+                fallback: legacyStorage ? "last-used" : "saved-sessions",
             }),
             sessionPersistence,
             sessionDb,

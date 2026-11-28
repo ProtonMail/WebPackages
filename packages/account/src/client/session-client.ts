@@ -3,7 +3,7 @@ import type {
     AuthorizeClient,
     SignOutSession,
 } from "../authorize/authorize-client.ts";
-import type { SessionStore } from "../session/session-db.ts";
+import type { SessionStore } from "../session/session-store.ts";
 import type {
     Session,
     SessionPersistence,

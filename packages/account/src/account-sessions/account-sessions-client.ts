@@ -1,10 +1,7 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { AccountSessionsCookie } from "./account-sessions-cookie.ts";
-import {
-    SessionDb,
-    type SessionDbDto,
-    type SessionStore,
-} from "../session/session-db.ts";
+import { SessionDb } from "../session/session-db.ts";
+import type { SessionDbDto, SessionStore } from "../session/session-store.ts";
 import { fetchClientKey } from "../session/session-requests.ts";
 import type { SessionAccessTypeMask } from "../session/access-type.ts";
 

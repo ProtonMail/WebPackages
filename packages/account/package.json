@@ -17,7 +17,7 @@
         "./session/session-persistence.ts": "./src/session/session-persistence.ts",
         "./session/access-type.ts": "./src/session/access-type.ts",
         "./session/session-source.ts": "./src/session/session-source.ts",
-        "./legacy/legacy-session-storage.ts": "./src/legacy/legacy-session-storage.ts",
+        "./legacy/legacy-session-store.ts": "./src/legacy/legacy-session-store.ts",
         "./session/local-id.ts": "./src/session/local-id.ts",
         "./account-sessions/account-sessions-client.ts": "./src/account-sessions/account-sessions-client.ts",
         "./account-sessions/account-sessions-cookie.ts": "./src/account-sessions/account-sessions-cookie.ts"

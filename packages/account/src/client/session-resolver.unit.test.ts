@@ -82,7 +82,9 @@ function makeCallbackParams(state = "state-key"): AuthorizeCallbackParameters {
     return { dto: { state } } as unknown as AuthorizeCallbackParameters;
 }
 
-function makeClient() {
+function makeClient({
+    fallback,
+}: { fallback?: "saved-sessions" | "last-used" } = {}) {
     // Requests forks for real, pulling them is mocked
     const realAuthorizeClient = new AuthorizeClient({
         fetch: () => Promise.reject(new Error("no fetch")),
@@ -106,6 +108,9 @@ function makeClient() {
         listSavedLocalIds: vi.fn<SessionPersistence["listSavedLocalIds"]>(() =>
             Promise.resolve([]),
         ),
+        getLastUsedLocalId: vi.fn<SessionPersistence["getLastUsedLocalId"]>(
+            () => Promise.resolve(undefined),
+        ),
         saveSession: vi.fn<SessionPersistence["saveSession"]>(),
         checkSession: vi.fn<SessionPersistence["checkSession"]>(),
         setActiveSession: vi.fn<SessionPersistence["setActiveSession"]>(),
@@ -124,6 +129,7 @@ function makeClient() {
         sessionPersistence: sessionPersistence as unknown as SessionPersistence,
         accountSessionsCookie:
             accountSessionsCookie as unknown as AccountSessionsCookie,
+        fallback,
     });
     // resolve is the only way in: these take its two paths
     const client = {
@@ -961,6 +967,126 @@ describe("restoreOrAuthorize", () => {
             },
         );
     });
+});
+
+describe("restoreOrAuthorize with the last-used fallback, as the clients repo", () => {
+    /** Sessions 0 and 1 are saved, 1 is the last used */
+    const setup = (options: {
+        accountLocalIds: number[];
+        lastUsed?: number;
+        working?: number[];
+    }) => {
+        const { accountLocalIds, working = [0, 1] } = options;
+        const lastUsed = "lastUsed" in options ? options.lastUsed : 1;
+        const { client, sessionPersistence, accountSessionsCookie } =
+            makeClient({ fallback: "last-used" });
+        accountSessionsCookie.listLocalIds.mockReturnValue(accountLocalIds);
+        sessionPersistence.listSavedLocalIds.mockResolvedValue([1, 0]);
+        sessionPersistence.getLastUsedLocalId.mockResolvedValue(lastUsed);
+        sessionPersistence.restoreSession.mockImplementation((localId) =>
+            working.includes(localId)
+                ? Promise.resolve(makeSessionDto(localId))
+                : Promise.reject(
+                      new SessionAuthError({
+                          code: SessionErrorCode.SessionNotFound,
+                      }),
+                  ),
+        );
+        const getRequestedLocalIds = () =>
+            sessionPersistence.restoreSession.mock.calls.map(
+                ([localId]) => localId,
+            );
+        return { client, getRequestedLocalIds };
+    };
+    const getAuthorizeUrl = (result: GetSessionResult<null>) => {
+        if (result.type !== "unauthorized") {
+            throw new Error("expected unauthorized result");
+        }
+        return result.authorizeUrl;
+    };
+
+    it("restores the last used session without a local id", async () => {
+        const { client, getRequestedLocalIds } = setup({
+            accountLocalIds: [0, 1],
+        });
+
+        const result = await client.restoreOrAuthorize({ data: null });
+
+        expect(result.type === "authenticated" && result.session.localId).toBe(
+            1,
+        );
+        expect(getRequestedLocalIds()).toEqual([1]);
+    });
+
+    it("restores the last used session without a local id even when account doesn't list it, as if requested", async () => {
+        const { client, getRequestedLocalIds } = setup({
+            accountLocalIds: [0],
+        });
+
+        const result = await client.restoreOrAuthorize({ data: null });
+
+        expect(result.type === "authenticated" && result.session.localId).toBe(
+            1,
+        );
+        expect(getRequestedLocalIds()).toEqual([1]);
+    });
+
+    it("sends the user to account without a local id when nothing was used last", async () => {
+        const { client, getRequestedLocalIds } = setup({
+            accountLocalIds: [0, 1],
+            lastUsed: undefined,
+        });
+
+        const url = getAuthorizeUrl(
+            await client.restoreOrAuthorize({ data: null }),
+        );
+
+        expect(url.searchParams.has("u")).toBe(false);
+        expect(getRequestedLocalIds()).toEqual([]);
+    });
+
+    it("sends the user to account when the last used session can't be resumed without a local id, without trying the others", async () => {
+        const { client, getRequestedLocalIds } = setup({
+            accountLocalIds: [0, 1],
+            working: [0],
+        });
+
+        getAuthorizeUrl(await client.restoreOrAuthorize({ data: null }));
+
+        expect(getRequestedLocalIds()).toEqual([1]);
+    });
+
+    it("resumes the last used session when account doesn't list the requested one", async () => {
+        const { client, getRequestedLocalIds } = setup({
+            accountLocalIds: [0, 1],
+        });
+
+        const result = await client.restoreOrAuthorize({
+            localId: 2,
+            data: null,
+        });
+
+        expect(result.type === "authenticated" && result.session.localId).toBe(
+            1,
+        );
+        expect(getRequestedLocalIds()).toEqual([2, 1]);
+    });
+
+    it.each([
+        ["when the last used one can't be resumed either", [0, 1], [0]],
+        ["when account doesn't list the last used one", [0], [0, 1]],
+    ])(
+        "doesn't try another saved session instead of the requested one %s",
+        async (_, accountLocalIds, working) => {
+            const { client } = setup({ accountLocalIds, working });
+
+            const url = getAuthorizeUrl(
+                await client.restoreOrAuthorize({ localId: 2, data: null }),
+            );
+
+            expect(url.searchParams.get("u")).toBe("2");
+        },
+    );
 });
 
 describe("resolve", () => {

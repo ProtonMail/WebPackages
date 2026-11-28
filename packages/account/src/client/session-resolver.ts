@@ -99,21 +99,29 @@ export class SessionResolver {
     #authorizeClient: AuthorizeClient;
     #sessionPersistence: SessionPersistence;
     #accountSessionsCookie: AccountSessionsCookie;
+    #fallback: "saved-sessions" | "last-used";
     #pendingSessions = new Map<string, Promise<GetSessionResult<unknown>>>();
 
     constructor({
         authorizeClient,
         sessionPersistence,
         accountSessionsCookie,
+        fallback = "saved-sessions",
     }: {
         authorizeClient: AuthorizeClient;
         sessionPersistence: SessionPersistence;
         /** Reads the local ids of the sessions account has */
         accountSessionsCookie: AccountSessionsCookie;
+        /**
+         * What `resolve` falls back to: every saved session account has, by
+         * default, or only the last used one, as the clients repo does
+         */
+        fallback?: "saved-sessions" | "last-used";
     }) {
         this.#authorizeClient = authorizeClient;
         this.#sessionPersistence = sessionPersistence;
         this.#accountSessionsCookie = accountSessionsCookie;
+        this.#fallback = fallback;
     }
 
     /**
@@ -200,10 +208,19 @@ export class SessionResolver {
      * account has are tried, this tab's first, then the last used first, so
      * that it's never a session account no longer has. If none can be resumed,
      * account is asked for the first one that failed.
+     *
+     * With the `last-used` fallback, as the clients repo: no local id is the
+     * last used one, and the only session tried instead of another is the
+     * last used one.
      */
     async #restoreFirstWorkingSession(
-        localId: number | undefined,
+        requestedLocalId: number | undefined,
     ): Promise<Session> {
+        const lastUsedOnly = this.#fallback === "last-used";
+        const lastUsedLocalId = lastUsedOnly
+            ? await this.#sessionPersistence.getLastUsedLocalId()
+            : undefined;
+        const localId = requestedLocalId ?? lastUsedLocalId;
         const accountLocalIds = this.#accountSessionsCookie.listLocalIds();
         // Without the cookie it's not known which sessions account has
         const accountHas = (id: number) =>
@@ -222,9 +239,14 @@ export class SessionResolver {
                 firstError = error;
             }
         }
-        const storedLocalIds =
-            await this.#sessionPersistence.listSavedLocalIds();
-        for (const storedLocalId of storedLocalIds.filter(accountHas)) {
+        const storedLocalIds = lastUsedOnly
+            ? [lastUsedLocalId].filter((id) => id !== undefined)
+            : await this.#sessionPersistence.listSavedLocalIds();
+        // Not the one tried above, e.g. the last used one without a local id
+        const otherLocalIds = storedLocalIds.filter(
+            (id) => id !== localId && accountHas(id),
+        );
+        for (const storedLocalId of otherLocalIds) {
             try {
                 return await this.#sessionPersistence.restoreSession(
                     storedLocalId,

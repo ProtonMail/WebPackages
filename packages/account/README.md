@@ -125,17 +125,15 @@ window.location.assign(
 
 ## Sessions saved by the clients repo
 
-The clients repo's apps save their sessions in localStorage as `ps-<localId>`. An app that replaces one of them on the same origin can read them, e.g. to keep its users signed in:
+The clients repo's apps save their sessions in localStorage as `ps-<localId>`. An app that replaces one of them on the same origin can keep its sessions there, in that format:
 
 ```ts
-import {
-    LegacySessionStorage,
-    decryptLegacySession,
-} from "@protontech/account/legacy/legacy-session-storage.ts";
-
-const legacySession = new LegacySessionStorage().get(localId);
-// clientKey: from GET /auth/v4/sessions/local/key, with the session's uid in x-pm-uid
-const session = await decryptLegacySession(legacySession, clientKey);
+const accountClient = new AccountClient({
+    // …as above
+    legacyStorage: true,
+});
 ```
 
-It reads every format the clients repo has written since 2020, as its own reader does, and leaves the entries in place, e.g. for a rollback. `list()` returns them all.
+The package then reads and writes `ps-<localId>` as the clients repo does, every format since 2020, and keeps the last used local id as `llid`. So the clients repo's version of the app and this one share the sessions, e.g. while one replaces the other, and after a rollback. As there, `session.get` falls back to the last used session only: without a local id it's the one in `llid`, and when the requested one is gone and account doesn't list it, it's tried instead if account lists it.
+
+The package keeps the tab's session in `window.name`, as the clients repo's `createSecureSessionStorage` does in its own format. Only one of them can run in an app.

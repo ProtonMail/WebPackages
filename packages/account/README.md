@@ -80,8 +80,8 @@ if (result.type === "unauthorized") {
     // No session: account signs the user in and sends them back to /login
     window.location.assign(result.authorizeUrl);
 } else {
-    localId = result.session.sessionDbDto.data.localId;
-    protonFetch.setUid(result.session.sessionDbDto.data.uid);
+    localId = result.session.localId;
+    protonFetch.setUid(result.session.uid);
 
     // Leave /login, back to where the user was
     // `data` only comes back from account, so on a reload stay where the user is
@@ -101,6 +101,10 @@ if (result.type === "unauthorized") {
 
 `result.session.keyPassword` unlocks the user's keys, if the app needs them.
 
+If the session for `localId` can't be resumed and account doesn't have it either (it isn't in account's `iaas` cookie, e.g. after an old `/u/<localId>` bookmark), `getSession` does what it does without a `localId`: it resumes a session account has that still works, this tab's own first, then the most recently used. So take the local ID from the session it returns, as above, not from the URL.
+
+Pass `email`, e.g. from `?email=`, to get the account with that address. Without a local ID, `getSession` then sends the user to account, which picks the signed-in account with that address, rather than resuming the last used session, which may be another account. With a local ID, `email` only reaches account when no session can be resumed.
+
 The app must serve:
 
 - `/api` on its own origin, proxied to the Proton API. The session lives in cookies set on that origin.
@@ -110,7 +114,7 @@ The app must serve:
 
 ### Without `/u/<localId>` URLs
 
-`localId` is optional. Without it, `getSession` returns the last used session, and the app keeps the local ID wherever it wants, or not at all:
+`localId` is optional. Without it, `getSession` returns a session account has that still works, this tab's own first, then the most recently used, and the app keeps the local ID wherever it wants, or not at all:
 
 ```ts
 const url = new URL(window.location.href);
@@ -123,8 +127,8 @@ const result = await accountClient.getSession({
 if (result.type === "unauthorized") {
     window.location.assign(result.authorizeUrl);
 } else {
-    localId = result.session.sessionDbDto.data.localId;
-    protonFetch.setUid(result.session.sessionDbDto.data.uid);
+    localId = result.session.localId;
+    protonFetch.setUid(result.session.uid);
 
     const returnUrl = new URL(result.data?.href ?? url.href);
     if (returnUrl.pathname === "/login") {
@@ -153,3 +157,15 @@ window.location.assign(await accountClient.authorize({ type: "switch" }));
 ```
 
 `{ type: "add-account" }` signs in to another account. For an `href` that may open in a new tab, use `accountClient.getAuthorizeLink(intent)`.
+
+To list the other signed-in accounts, e.g. in an account menu:
+
+```ts
+const otherSessions = (await accountClient.getSessions()).filter(
+    (session) => session.LocalID !== localId,
+);
+// Link each to `/u/${session.LocalID}/`, labelled with session.DisplayName
+// or session.PrimaryEmail
+```
+
+`getSessions` asks the API only when the sessions this app knows change, so it's cheap to call, e.g. whenever the menu opens.

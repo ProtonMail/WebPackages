@@ -17,7 +17,6 @@ import { encryptBlob, decryptBlob } from "./session-blob-crypto.ts";
 vi.mock("./client-key.ts", () => ({
     generateClientKey: vi.fn(),
     getClientKey: vi.fn(),
-    getParsedClientKey: vi.fn(),
 }));
 vi.mock("./session-blob-crypto.ts", () => ({
     encryptBlob: vi.fn(),
@@ -152,54 +151,23 @@ describe("SessionError naming", () => {
     });
 });
 
-describe("getSessionFromMemory", () => {
-    it("returns the session when it exists in memory and the DB", async () => {
-        const { persistence, sessionDb, sessionMem } = setup();
-        await sessionDb.save(makeDbDto(1));
-        await sessionMem.save({
-            localId: 1,
-            keyPassword: "kp",
-            clientKey: "ck",
-        });
-
-        const result = await persistence.getSessionFromMemory(1);
-
-        expect(result?.sessionDbDto.data.localId).toBe(1);
-        expect(result?.keyPassword).toBe("kp");
-        expect(result?.clientKey).toBe("ck");
-    });
-
-    it("returns undefined when memory is empty", async () => {
-        const { persistence, sessionDb } = setup();
-        await sessionDb.save(makeDbDto(1));
-
-        expect(await persistence.getSessionFromMemory(1)).toBeUndefined();
-    });
-
-    it("returns undefined when the memory session has no DB entry", async () => {
-        const { persistence, sessionMem } = setup();
-        await sessionMem.save({
-            localId: 1,
-            keyPassword: "kp",
-            clientKey: "ck",
-        });
-
-        expect(await persistence.getSessionFromMemory(1)).toBeUndefined();
-    });
-});
-
-describe("getSessionFromStorage", () => {
-    it("decrypts and returns the session on success", async () => {
-        const { persistence, fetch } = setup(() =>
+describe("getSession from the API", () => {
+    it("unlocks the saved session with the API's client key", async () => {
+        const { persistence, sessionDb, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        const dto = makeDbDto(1);
+        await sessionDb.save(makeDbDto(1));
 
-        const result = await persistence.getSessionFromStorage(dto);
-
-        expect(result.keyPassword).toBe("decrypted-key-password");
-        expect(result.clientKey).toBe("network-client-key");
-        expect(result.sessionDbDto).toBe(dto);
+        expect(await persistence.getSession(1)).toEqual({
+            localId: 1,
+            uid: "uid-1",
+            userId: "user-1",
+            persistent: true,
+            trusted: true,
+            accessTypeMask: 0,
+            keyPassword: "decrypted-key-password",
+            clientKey: "network-client-key",
+        });
         // The uid is forwarded to the key endpoint.
         const request = fetch.mock.calls[0]?.[0];
         expect(request?.url).toContain("/auth/v4/sessions/local/key");
@@ -211,12 +179,9 @@ describe("getSessionFromStorage", () => {
 
     it("deletes the session and throws SessionExpired on 401", async () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(401));
-        const dto = makeDbDto(1);
-        await sessionDb.save(dto);
+        await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(
-            persistence.getSessionFromStorage(dto),
-        );
+        const error = await captureRejection(persistence.getSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(
             SessionErrorCode.SessionExpired,
@@ -225,21 +190,19 @@ describe("getSessionFromStorage", () => {
     });
 
     it("throws a Network error on a non-200 response", async () => {
-        const { persistence } = setup(() => jsonResponse(500, {}));
+        const { persistence, sessionDb } = setup(() => jsonResponse(500, {}));
+        await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(
-            persistence.getSessionFromStorage(makeDbDto(1)),
-        );
+        const error = await captureRejection(persistence.getSession(1));
         expect(error).toBeInstanceOf(SessionError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
     });
 
     it("throws a Network error when the ClientKey is missing", async () => {
-        const { persistence } = setup(() => jsonResponse(200, {}));
+        const { persistence, sessionDb } = setup(() => jsonResponse(200, {}));
+        await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(
-            persistence.getSessionFromStorage(makeDbDto(1)),
-        );
+        const error = await captureRejection(persistence.getSession(1));
         expect(error).toBeInstanceOf(SessionError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
     });
@@ -249,12 +212,9 @@ describe("getSessionFromStorage", () => {
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         vi.mocked(decryptBlob).mockRejectedValueOnce(new Error("bad key"));
-        const dto = makeDbDto(1);
-        await sessionDb.save(dto);
+        await sessionDb.save(makeDbDto(1));
 
-        const error = await captureRejection(
-            persistence.getSessionFromStorage(dto),
-        );
+        const error = await captureRejection(persistence.getSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Decryption);
         expect(await sessionDb.get(1)).toBeUndefined();
@@ -270,7 +230,7 @@ describe("getValidSession", () => {
 
         const result = await persistence.getValidSession(1);
 
-        expect(result?.sessionDbDto.data.uid).toBe("uid-1");
+        expect(result?.uid).toBe("uid-1");
         expect(result?.clientKey).toBe("network-client-key");
         expect(fetch).toHaveBeenCalledTimes(1);
     });
@@ -293,6 +253,42 @@ describe("getValidSession", () => {
             expect(await persistence.getValidSession(1)).toBeUndefined();
         },
     );
+});
+
+describe("getPreferredLocalIds", () => {
+    /** Sessions 1, 2 and 3, with 2 the last used and 3 the least */
+    const setupSessions = async () => {
+        const result = setup();
+        const save = (localId: number, usedAt: number) =>
+            result.sessionDb.save({
+                ...makeDbDto(localId),
+                meta: { persistedAt: 500, usedAt },
+            });
+        await save(1, 2000);
+        await save(2, 3000);
+        await save(3, 1000);
+        return result;
+    };
+
+    it("lists the saved sessions, the last used first", async () => {
+        const { persistence } = await setupSessions();
+
+        expect(await persistence.getPreferredLocalIds()).toEqual([2, 1, 3]);
+    });
+
+    it.each([
+        ["puts this tab's session first", 3, [3, 2, 1]],
+        ["ignores this tab's session when it's no longer saved", 9, [2, 1, 3]],
+    ])("%s", async (_, tabLocalId, localIds) => {
+        const { persistence, sessionMem } = await setupSessions();
+        await sessionMem.save({
+            localId: tabLocalId,
+            keyPassword: "kp",
+            clientKey: "ck",
+        });
+
+        expect(await persistence.getPreferredLocalIds()).toEqual(localIds);
+    });
 });
 
 describe("revokeSession", () => {
@@ -369,12 +365,15 @@ describe("saveSession", () => {
         );
     });
 
-    it("throws a Network error on other non-200 responses", async () => {
-        const { persistence } = setup(() => jsonResponse(500, {}));
+    it("throws a Network error with the API's error on other non-200 responses", async () => {
+        const { persistence } = setup(() =>
+            jsonResponse(500, { Error: "boom" }),
+        );
 
         const error = await captureRejection(persistence.saveSession(params));
         expect(error).toBeInstanceOf(SessionError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
+        expect((error as SessionError).json).toEqual({ Error: "boom" });
     });
 });
 
@@ -390,8 +389,27 @@ describe("getSession", () => {
 
         const result = await persistence.getSession(1);
 
-        expect(result.keyPassword).toBe("kp");
+        expect(result).toMatchObject({
+            localId: 1,
+            uid: "uid-1",
+            keyPassword: "kp",
+            clientKey: "ck",
+        });
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("doesn't use the memory session once it's no longer saved", async () => {
+        const { persistence, sessionMem } = setup();
+        await sessionMem.save({
+            localId: 1,
+            keyPassword: "kp",
+            clientKey: "ck",
+        });
+
+        const error = await captureRejection(persistence.getSession(1));
+        expect((error as SessionError).code).toBe(
+            SessionErrorCode.SessionNotFound,
+        );
     });
 
     it("falls back to storage for a known localId and caches it in memory", async () => {
@@ -405,17 +423,6 @@ describe("getSession", () => {
         expect(result.keyPassword).toBe("decrypted-key-password");
         // useSession stored it in memory for next time.
         expect(await sessionMem.get(1)).toMatchObject({ localId: 1 });
-    });
-
-    it("uses the last-used session when no localId is given", async () => {
-        const { persistence, sessionDb } = setup(() =>
-            jsonResponse(200, { ClientKey: "network-client-key" }),
-        );
-        await sessionDb.save(makeDbDto(7));
-
-        const result = await persistence.getSession(undefined);
-
-        expect(result.sessionDbDto.data.localId).toBe(7);
     });
 
     it("throws SessionNotFound when there is no session anywhere", async () => {

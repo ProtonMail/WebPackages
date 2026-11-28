@@ -75,19 +75,26 @@ export class SessionDb {
         await db.delete("sessions", `${dto.data.localId}`);
     }
 
-    async getLastUsed(): Promise<SessionDbDto | undefined> {
+    /** The saved sessions, the last used first */
+    async getAllByLastUse(): Promise<SessionDbDto[]> {
         const db = await this.#db();
-        const tx = db.transaction("sessions");
-        const index = tx.store.index("by-used-at");
-        const cursor = await index.openCursor(null, "prev");
-        return cursor?.value && withAccessType(cursor.value);
+        return (await db.getAllFromIndex("sessions", "by-used-at"))
+            .reverse()
+            .map(withAccessType);
     }
 
-    async setLastUsed(sessionDbDto: SessionDbDto, date: number) {
-        const updated: SessionDbDto = {
-            ...sessionDbDto,
-            meta: { ...sessionDbDto.meta, usedAt: date },
-        };
-        await this.save(updated);
+    /** Marks the session as used at `date`, if it's still saved */
+    async setLastUsed(localId: number, date: number) {
+        const db = await this.#db();
+        const tx = db.transaction("sessions", "readwrite");
+        const dto = await tx.store.get(`${localId}`);
+        // Not put back if another tab deleted it meanwhile, e.g. signed out
+        if (dto) {
+            await tx.store.put(
+                { ...dto, meta: { ...dto.meta, usedAt: date } },
+                `${localId}`,
+            );
+        }
+        await tx.done;
     }
 }

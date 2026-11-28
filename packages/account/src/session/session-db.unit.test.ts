@@ -55,7 +55,7 @@ describe("SessionDb access type", () => {
         await db.save({ ...makeDto(1), data } as unknown as SessionDbDto);
 
         expect((await db.get(1))?.data.accessTypeMask).toBe(0);
-        expect((await db.getLastUsed())?.data.accessTypeMask).toBe(0);
+        expect((await db.getAllByLastUse())[0]?.data.accessTypeMask).toBe(0);
         expect((await db.getAll())[0]?.data.accessTypeMask).toBe(0);
     });
 
@@ -86,44 +86,35 @@ describe("SessionDb.delete", () => {
     });
 });
 
-describe("SessionDb.getLastUsed", () => {
-    it("returns undefined when the store is empty", async () => {
+describe("SessionDb.getAllByLastUse", () => {
+    it("returns nothing when the store is empty", async () => {
         const db = new SessionDb();
-        expect(await db.getLastUsed()).toBeUndefined();
+        expect(await db.getAllByLastUse()).toEqual([]);
     });
 
-    it("returns the session with the highest usedAt", async () => {
+    it("returns the sessions, the highest usedAt first", async () => {
         const db = new SessionDb();
         await db.save(makeDto(1, 100));
         await db.save(makeDto(2, 300));
         await db.save(makeDto(3, 200));
-        const last = await db.getLastUsed();
-        expect(last?.data.localId).toBe(2);
-    });
-
-    it("returns the only session when there is exactly one", async () => {
-        const db = new SessionDb();
-        const dto = makeDto(1, 500);
-        await db.save(dto);
-        expect(await db.getLastUsed()).toEqual(dto);
+        const sessions = await db.getAllByLastUse();
+        expect(sessions.map(({ data }) => data.localId)).toEqual([2, 3, 1]);
     });
 });
 
 describe("SessionDb.setLastUsed", () => {
     it("updates usedAt and persists the change", async () => {
         const db = new SessionDb();
-        const dto = makeDto(1, 1000);
-        await db.save(dto);
-        await db.setLastUsed(dto, 9999);
+        await db.save(makeDto(1, 1000));
+        await db.setLastUsed(1, 9999);
         const loaded = await db.get(1);
         expect(loaded?.meta.usedAt).toBe(9999);
     });
 
     it("does not mutate other meta fields", async () => {
         const db = new SessionDb();
-        const dto = makeDto(1, 1000, 42);
-        await db.save(dto);
-        await db.setLastUsed(dto, 9999);
+        await db.save(makeDto(1, 1000, 42));
+        await db.setLastUsed(1, 9999);
         const loaded = await db.get(1);
         expect(loaded?.meta.persistedAt).toBe(42);
     });
@@ -132,8 +123,14 @@ describe("SessionDb.setLastUsed", () => {
         const db = new SessionDb();
         await db.save(makeDto(1, 100));
         await db.save(makeDto(2, 50));
-        await db.setLastUsed(makeDto(2, 50), 9999);
-        const last = await db.getLastUsed();
+        await db.setLastUsed(2, 9999);
+        const [last] = await db.getAllByLastUse();
         expect(last?.data.localId).toBe(2);
+    });
+
+    it("doesn't bring back a deleted session", async () => {
+        const db = new SessionDb();
+        await db.setLastUsed(1, 9999);
+        expect(await db.get(1)).toBeUndefined();
     });
 });

@@ -17,39 +17,24 @@ import type { SessionAccessTypeMask } from "../sessions/access-type.ts";
 export const AccountAuthorizeQueryParameters = {
     App: "app",
     State: "state",
-    Base64Key: "sk",
     Version: "v",
     LocalID: "u",
     ForkType: "t",
-    Persistent: "p",
-    Trusted: "tr",
-    Prompt: "prompt",
-    Independent: "independent",
-    PayloadType: "pt",
-    Source: "source",
-    Selector: "selector",
     PayloadVersion: "pv",
-    PromptType: "promptType",
-    PromptBypass: "promptBypass",
-    Plan: "plan",
-    PartnerId: "partnerId",
-    UnauthenticatedReturnUrl: "uru",
+    Reason: "reason",
     RedirectUrl: "redirectUrl",
     Email: "email",
     ForkChallenge: "forkChallenge",
 };
 
-export type ForkPayloadVersion = 1 | 2 | 3;
+/** The only fork payload version {@link AuthorizeClient.pullFork} decrypts */
+const forkPayloadVersion = 3;
 
 export interface AuthorizeParametersOptions {
     app: `proton-${string}`;
     state?: string;
     forkType?: keyof typeof AccountAuthorizeType;
-    forkVersion?: number;
-    payloadType?: "offline";
-    payloadVersion?: ForkPayloadVersion;
     reason?: "signout" | "expired" | "not-found" | "corrupted";
-    unauthenticatedReturnUrl?: string;
     redirectUrl?: string;
     localId?: number;
     email?: string;
@@ -74,12 +59,14 @@ export type AuthorizeIntent =
 
 /**
  * `getSession`'s own: resumes the session `localId` at account if it's still
- * there, otherwise lets account decide
+ * there, otherwise lets account decide, picking the account with `email` if
+ * it's signed in
  */
 export interface ResumeIntent {
     type: "resume";
     localId?: number;
     reason?: "expired" | "not-found" | "corrupted";
+    email?: string;
 }
 
 type IntentParameters = Omit<
@@ -108,7 +95,11 @@ const getIntentParameters = (
                 email: intent.email,
             };
         case "resume":
-            return { localId: intent.localId, reason: intent.reason };
+            return {
+                localId: intent.localId,
+                reason: intent.reason,
+                email: intent.email,
+            };
     }
 };
 
@@ -117,7 +108,6 @@ export class AuthorizeParameters {
 
     constructor(options: AuthorizeParametersOptions) {
         this.#options = options;
-        this.#options.payloadVersion = options.payloadVersion ?? 3;
     }
 
     serialize() {
@@ -155,35 +145,27 @@ export class AuthorizeParameters {
                 forkType,
             );
         }
-        if (options.payloadType !== undefined) {
-            searchParams.append(
-                AccountAuthorizeQueryParameters.PayloadType,
-                options.payloadType,
-            );
-        }
-        if (options.payloadVersion !== undefined) {
-            searchParams.append(
-                AccountAuthorizeQueryParameters.PayloadVersion,
-                `${options.payloadVersion}`,
-            );
-        }
+        searchParams.append(
+            AccountAuthorizeQueryParameters.PayloadVersion,
+            `${forkPayloadVersion}`,
+        );
         if (options.reason !== undefined) {
-            searchParams.append("reason", options.reason);
-        }
-        if (options?.unauthenticatedReturnUrl) {
             searchParams.append(
-                AccountAuthorizeQueryParameters.UnauthenticatedReturnUrl,
-                options.unauthenticatedReturnUrl,
+                AccountAuthorizeQueryParameters.Reason,
+                options.reason,
             );
         }
-        if (options?.redirectUrl) {
+        if (options.redirectUrl) {
             searchParams.append(
                 AccountAuthorizeQueryParameters.RedirectUrl,
                 options.redirectUrl,
             );
         }
         if (options.email !== undefined) {
-            searchParams.append("email", options.email);
+            searchParams.append(
+                AccountAuthorizeQueryParameters.Email,
+                options.email,
+            );
         }
         if (options.forkChallenge !== undefined) {
             searchParams.append(

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import "fake-indexeddb/auto";
-import { SessionsClient, getLocalIdSessionString } from "./sessions-client.ts";
+import { SessionsClient } from "./sessions-client.ts";
 import { SessionDb, type SessionDbDto } from "../session/session-db.ts";
 import type { LocalSessionResponseDto, StoredSessionDto } from "./interface.ts";
 import { selfAccessTypeMask } from "./access-type.ts";
@@ -117,11 +117,6 @@ async function setupClient(opts: {
 beforeEach(() => {
     indexedDB = new IDBFactory();
     vi.stubGlobal("Request", FakeRequest);
-    // Skip the fire-and-forget cleanup by default so it can't affect fetch
-    // counts or leave dangling work. The cleanup suite opts back in.
-    vi.stubGlobal("navigator", {
-        locks: { request: vi.fn(() => null) },
-    });
 });
 
 afterEach(() => {
@@ -129,72 +124,26 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe("getLocalIdSessionString", () => {
-    it("joins ids in ascending order", () => {
-        expect(getLocalIdSessionString([3, 1, 2])).toBe("1,2,3");
-    });
-
-    it("produces the same string regardless of input order", () => {
-        expect(getLocalIdSessionString([2, 1, 3])).toBe(
-            getLocalIdSessionString([3, 2, 1]),
-        );
-    });
-
-    it("returns an empty string when there are no ids", () => {
-        expect(getLocalIdSessionString([])).toBe("");
-    });
-});
+const getLocalIds = (sessions: LocalSessionResponseDto[]) =>
+    sessions.map(({ LocalID }) => LocalID);
 
 describe("getSessions", () => {
-    it("returns sessions present both locally and on the network", async () => {
-        const fetch = makeFetch({ network: [1, 2] });
-        const { client } = await setupClient({
-            db: [1, 2],
-            stored: [1, 2],
-            fetch,
-        });
+    it.each([
+        ["saved and in the iaas cookie", [1, 2], [1, 2]],
+        ["only in the iaas cookie", [1], [1, 2]],
+        ["only saved", [1, 2], [1]],
+    ])(
+        "returns the API's sessions this app knows, %s",
+        async (_, db, stored) => {
+            const fetch = makeFetch({ network: [1, 2, 3] });
+            const { client } = await setupClient({ db, stored, fetch });
 
-        const result = await client.getSessions();
-
-        expect(result).toHaveLength(2);
-        const byId = new Map(result.map((s) => [s.networkSession.LocalID, s]));
-        expect(byId.get(1)?.dbSession?.data.localId).toBe(1);
-        expect(byId.get(1)?.storedSession?.localId).toBe(1);
-        expect(byId.get(2)?.dbSession?.data.localId).toBe(2);
-        expect(byId.get(2)?.storedSession?.localId).toBe(2);
-    });
-
-    it("includes stored sessions without a DB entry", async () => {
-        const fetch = makeFetch({ network: [1, 2] });
-        const { client } = await setupClient({
-            db: [1],
-            stored: [1, 2],
-            fetch,
-        });
-
-        const result = await client.getSessions();
-        const byId = new Map(result.map((s) => [s.networkSession.LocalID, s]));
-
-        expect(result).toHaveLength(2);
-        expect(byId.get(2)?.storedSession?.localId).toBe(2);
-        expect(byId.get(2)?.dbSession).toBeUndefined();
-    });
-
-    it("includes DB sessions without a stored counterpart", async () => {
-        const fetch = makeFetch({ network: [1, 2] });
-        const { client } = await setupClient({
-            db: [1, 2],
-            stored: [1],
-            fetch,
-        });
-
-        const result = await client.getSessions();
-        const byId = new Map(result.map((s) => [s.networkSession.LocalID, s]));
-
-        expect(result).toHaveLength(2);
-        expect(byId.get(2)?.dbSession?.data.localId).toBe(2);
-        expect(byId.get(2)?.storedSession).toBeUndefined();
-    });
+            expect(await client.getSessions()).toEqual([
+                makeNetworkDto(1),
+                makeNetworkDto(2),
+            ]);
+        },
+    );
 
     it("excludes local sessions not returned by the network", async () => {
         const fetch = makeFetch({ network: [1] });
@@ -204,9 +153,15 @@ describe("getSessions", () => {
             fetch,
         });
 
-        const result = await client.getSessions();
+        expect(getLocalIds(await client.getSessions())).toEqual([1]);
+    });
 
-        expect(result.map((s) => s.networkSession.LocalID)).toEqual([1]);
+    it("doesn't ask the API without local sessions", async () => {
+        const fetch = makeFetch({ network: [1] });
+        const { client } = await setupClient({ db: [], fetch });
+
+        expect(await client.getSessions()).toEqual([]);
+        expect(fetch).not.toHaveBeenCalled();
     });
 
     it("returns an empty list when the network request fails", async () => {
@@ -225,20 +180,26 @@ describe("getSessions", () => {
 });
 
 describe("getSessions caching", () => {
-    it("does not hit the network again when local sessions are unchanged", async () => {
-        const fetch = makeFetch({ network: [1, 2] });
-        const { client } = await setupClient({
-            db: [1, 2],
-            stored: [1, 2],
-            fetch,
-        });
+    it.each([
+        ["all local sessions are active", [1, 2]],
+        ["a local session isn't active", [1]],
+    ])(
+        "does not hit the network again when local sessions are unchanged and %s",
+        async (_, network) => {
+            const fetch = makeFetch({ network });
+            const { client } = await setupClient({
+                db: [1, 2],
+                stored: [1, 2],
+                fetch,
+            });
 
-        const first = await client.getSessions();
-        const second = await client.getSessions();
+            const first = await client.getSessions();
+            const second = await client.getSessions();
 
-        expect(listCallCount(fetch)).toBe(1);
-        expect(second).toBe(first);
-    });
+            expect(listCallCount(fetch)).toBe(1);
+            expect(second).toBe(first);
+        },
+    );
 
     it("hits the network again when local sessions change", async () => {
         const fetch = makeFetch({ network: [1, 2, 3] });
@@ -249,14 +210,25 @@ describe("getSessions caching", () => {
         });
 
         const first = await client.getSessions();
-        expect(first.map((s) => s.networkSession.LocalID)).toEqual([1, 2]);
+        expect(getLocalIds(first)).toEqual([1, 2]);
 
         // A new local session appears, so the cache key no longer matches.
         await sessionDb.save(makeDbDto(3));
         const second = await client.getSessions();
 
         expect(listCallCount(fetch)).toBe(2);
-        expect(second.map((s) => s.networkSession.LocalID)).toEqual([1, 2, 3]);
+        expect(getLocalIds(second)).toEqual([1, 2, 3]);
+    });
+
+    it("hits the network again after it failed, without cleaning up", async () => {
+        const fetch = makeFetch({ network: [1], listStatus: 500 });
+        const { client } = await setupClient({ db: [1], fetch });
+
+        await client.getSessions();
+        await client.getSessions();
+
+        // Only the list requests: no session key is checked
+        expect(fetch).toHaveBeenCalledTimes(2);
     });
 });
 

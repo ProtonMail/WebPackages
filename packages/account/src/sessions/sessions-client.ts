@@ -1,24 +1,20 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { SessionsStorage } from "./sessions-storage.ts";
-import {
-    type LocalSessionMapResultDto,
-    type LocalSessionsResponseDto,
-    type SessionsResultDto,
+import type {
+    LocalSessionResponseDto,
+    LocalSessionsResponseDto,
 } from "./interface.ts";
 import type { SessionDb, SessionDbDto } from "../session/session-db.ts";
-
-export const getLocalIdSessionString = (array: number[]) => {
-    // Sorted only to produce a stable, canonical key; the exact ordering is
-    // irrelevant as long as it is deterministic.
-    // oxlint-disable-next-line typescript/require-array-sort-compare
-    return array.sort().join(",");
-};
 
 export class SessionsClient {
     #fetch: ProtonFetch["fetch"];
     #sessionsStorage: SessionsStorage;
     #sessionDb: SessionDb;
-    #cachedSessions: SessionsResultDto = [];
+    // Without local sessions there's nothing to ask the API for
+    #cache: { localIds: string; sessions: LocalSessionResponseDto[] } = {
+        localIds: "",
+        sessions: [],
+    };
 
     constructor({
         fetch,
@@ -34,62 +30,43 @@ export class SessionsClient {
         this.#sessionDb = sessionDb;
     }
 
-    async getSessions() {
-        const localSessions = await this.#getLocalSessions();
-
-        const localIdSessions = getLocalIdSessionString([
-            ...localSessions.keys(),
+    /**
+     * The signed-in sessions this app knows, from its own storage or account's
+     * `iaas` cookie. Asks the API again only once those change.
+     */
+    async getSessions(): Promise<LocalSessionResponseDto[]> {
+        const dbSessions = await this.#sessionDb.getAll();
+        const localIds = new Set([
+            ...dbSessions.map(({ data }) => data.localId),
+            ...(this.#sessionsStorage.read() ?? []).map(
+                ({ localId }) => localId,
+            ),
         ]);
-        const cachedLocalIdSessions = getLocalIdSessionString(
-            this.#cachedSessions.map((item) => item.networkSession.LocalID),
-        );
-
-        // If local sessions haven't changed compared to previously cached value, avoid calling the API.
-        if (localIdSessions === cachedLocalIdSessions) {
-            return this.#cachedSessions;
+        const localIdsKey = [...localIds].sort((a, b) => a - b).join();
+        if (localIdsKey === this.#cache.localIds) {
+            return this.#cache.sessions;
         }
 
         const networkSessions = await this.#getActiveSessionsDto();
-
-        const filteredSessions: SessionsResultDto = [];
-        for (const networkSession of networkSessions) {
-            const localSession = localSessions.get(networkSession.LocalID);
-            if (localSession) {
-                filteredSessions.push({ networkSession, ...localSession });
-            }
+        if (!networkSessions) {
+            return [];
         }
+        const sessions = networkSessions.filter(({ LocalID }) =>
+            localIds.has(LocalID),
+        );
+        this.#cache = { localIds: localIdsKey, sessions };
 
-        this.#cachedSessions = filteredSessions;
-
+        const activeLocalIds = new Set(sessions.map(({ LocalID }) => LocalID));
         this.#cleanupPotentiallyInactiveSessions(
-            filteredSessions,
-            localSessions,
+            dbSessions.filter(({ data }) => !activeLocalIds.has(data.localId)),
         ).catch(() => {});
 
-        return filteredSessions;
+        return sessions;
     }
 
     async #cleanupPotentiallyInactiveSessions(
-        sessions: SessionsResultDto,
-        localSessions: LocalSessionMapResultDto,
+        missingDbSessions: SessionDbDto[],
     ) {
-        const activeLocalIds = new Set(
-            sessions.map(({ networkSession }) => networkSession.LocalID),
-        );
-
-        // Local DB sessions that are no longer active on the network are
-        // candidates for cleanup.
-        const missingDbSessions: SessionDbDto[] = [];
-        for (const [localId, { dbSession }] of localSessions) {
-            if (dbSession && !activeLocalIds.has(localId)) {
-                missingDbSessions.push(dbSession);
-            }
-        }
-
-        if (!missingDbSessions.length) {
-            return;
-        }
-
         for (const missingDbSession of missingDbSessions) {
             const response = await this.#fetch(
                 new Request("/auth/v4/sessions/local/key", {
@@ -109,24 +86,6 @@ export class SessionsClient {
         }
     }
 
-    async #getLocalSessions(): Promise<LocalSessionMapResultDto> {
-        const storedSessions = this.#sessionsStorage.read() ?? [];
-        const dbSessions = await this.#sessionDb.getAll();
-
-        const merged: LocalSessionMapResultDto = new Map();
-
-        for (const dbSession of dbSessions) {
-            merged.set(dbSession.data.localId, { dbSession });
-        }
-
-        for (const storedSession of storedSessions) {
-            const existing = merged.get(storedSession.localId);
-            merged.set(storedSession.localId, { ...existing, storedSession });
-        }
-
-        return merged;
-    }
-
     async #getActiveSessionsDto() {
         const localSessionsResponse = await this.#fetch(
             new Request(`/auth/v4/sessions/local`, { method: "get" }),
@@ -140,6 +99,5 @@ export class SessionsClient {
         ) {
             return localSessionsResponseDto.Sessions;
         }
-        return [];
     }
 }

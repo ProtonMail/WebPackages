@@ -240,10 +240,12 @@ describe("AuthorizeClient.authorize", () => {
             type: "resume",
             localId: 3,
             reason: "not-found",
+            email: "user@proton.me",
         });
 
         expect(url.searchParams.get("u")).toBe("3");
         expect(url.searchParams.get("reason")).toBe("not-found");
+        expect(url.searchParams.get("email")).toBe("user@proton.me");
         expect(url.searchParams.has("t")).toBe(false);
     });
 });

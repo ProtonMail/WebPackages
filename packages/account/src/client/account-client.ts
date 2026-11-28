@@ -15,7 +15,7 @@ import {
 } from "../session/session-bootstrap-client.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { getRootDomain } from "@protontech/web-utils/url.ts";
-import type { SessionsResultDto } from "../sessions/interface.ts";
+import type { LocalSessionResponseDto } from "../sessions/interface.ts";
 
 export type SignOutOptions =
     /** The user signs out: the session is revoked, then signed out at account */
@@ -72,18 +72,21 @@ export class AccountClient {
             redirectUrl,
         });
 
+        const sessionsStorage = new SessionsStorage({
+            cookieStorage,
+            domain: getRootDomain(url.hostname),
+        });
+
         this.#sessionBootstrapClient = new SessionBootstrapClient({
             authorizeClient: this.#authorizeClient,
             sessionPersistence: this.#sessionPersistence,
+            sessionsStorage,
         });
 
         this.#sessionsClient = new SessionsClient({
             fetch,
             sessionDb: this.#sessionDb,
-            sessionsStorage: new SessionsStorage({
-                cookieStorage,
-                domain: getRootDomain(url.hostname),
-            }),
+            sessionsStorage,
         });
     }
 
@@ -98,7 +101,11 @@ export class AccountClient {
         return this.#sessionBootstrapClient.getSession<T>(params);
     }
 
-    getSessions(): Promise<SessionsResultDto> {
+    /**
+     * The signed-in sessions this app knows, e.g. for an account switcher,
+     * including the one in use
+     */
+    getSessions(): Promise<LocalSessionResponseDto[]> {
         return this.#sessionsClient.getSessions();
     }
 

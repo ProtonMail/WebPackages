@@ -1,7 +1,4 @@
 export const stripLeadingSlash = (str: string) => str.replace(/^\/+/g, "");
-export const stripTrailingSlash = (str: string) => str.replace(/\/+$/g, "");
-export const stripLeadingAndTrailingSlash = (str: string) =>
-    str.replace(/^\/+|\/+$/g, "");
 
 export const getLocalIdPath = (u?: number) =>
     u === undefined ? undefined : `u/${u}`;
@@ -63,15 +60,6 @@ export const getPathnameWithoutLocalId = (pathname: string): string => {
     }
 
     return `/${strippedPathname}`;
-};
-
-export const getPathWithoutLocalId = (url: string) => {
-    try {
-        const { pathname, hash, search } = new URL(url, window.location.origin);
-        return `${stripLeadingAndTrailingSlash(getPathnameWithoutLocalId(pathname))}${search}${hash}`;
-    } catch {
-        return "";
-    }
 };
 
 export class LocalIdUrl {

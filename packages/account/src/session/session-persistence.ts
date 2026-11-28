@@ -10,11 +10,26 @@ interface GetClientKeyDto {
     ClientKey: string;
 }
 
-export interface SessionDto {
-    sessionDbDto: SessionDbDto;
-    keyPassword: string;
+/** A session the app can use */
+export interface SessionDto extends SaveSessionParams {
+    /** This session's key on the API, which encrypts its key password here */
     clientKey: string;
 }
+
+const toSessionDto = (
+    { data }: SessionDbDto,
+    keyPassword: string,
+    clientKey: string,
+): SessionDto => ({
+    localId: data.localId,
+    uid: data.uid,
+    userId: data.userId,
+    persistent: data.persistent,
+    trusted: data.trusted,
+    accessTypeMask: data.accessTypeMask,
+    keyPassword,
+    clientKey,
+});
 
 export const SessionErrorCode = {
     Network: 0,
@@ -68,27 +83,25 @@ export class SessionPersistence {
         this.#sessionMem = sessionMem;
     }
 
-    async getSessionFromMemory(
-        localId?: number,
+    async #getSessionFromMemory(
+        localId: number,
     ): Promise<SessionDto | undefined> {
         const memSession = await this.#sessionMem.get(localId);
-
         if (memSession) {
-            const sessionDbDto = await this.#sessionDb.get(memSession.localId);
-            if (sessionDbDto) {
-                const accountSessionDto: SessionDto = {
+            const sessionDbDto = await this.#sessionDb.get(localId);
+            return (
+                sessionDbDto &&
+                toSessionDto(
                     sessionDbDto,
-                    keyPassword: memSession.keyPassword,
-                    clientKey: memSession.clientKey,
-                };
-                return accountSessionDto;
-            }
+                    memSession.keyPassword,
+                    memSession.clientKey,
+                )
+            );
         }
     }
 
-    async getSessionFromStorage(
-        sessionDbDto: SessionDbDto,
-    ): Promise<SessionDto> {
+    /** Unlocks the saved session with its client key from the API */
+    async #unlockSession(sessionDbDto: SessionDbDto): Promise<SessionDto> {
         const response = await this.#fetch(
             new Request("/auth/v4/sessions/local/key", {
                 method: "get",
@@ -99,7 +112,6 @@ export class SessionPersistence {
             { policy: { service: ServiceType.Interactive } },
         );
         if (response.status === 401) {
-            // TODO: Was a refresh attempted?
             await this.#sessionDb.delete(sessionDbDto).catch(() => {});
             throw new SessionAuthError(
                 SessionErrorCode.SessionExpired,
@@ -126,12 +138,7 @@ export class SessionPersistence {
                 clientKey,
                 sessionDbDto.data.payload,
             );
-            const sessionDto: SessionDto = {
-                sessionDbDto,
-                keyPassword,
-                clientKey: json.ClientKey,
-            };
-            return sessionDto;
+            return toSessionDto(sessionDbDto, keyPassword, json.ClientKey);
         } catch (error) {
             await this.#sessionDb.delete(sessionDbDto).catch(() => {});
             throw new SessionAuthError(
@@ -151,12 +158,27 @@ export class SessionPersistence {
     async getValidSession(localId: number): Promise<SessionDto | undefined> {
         try {
             const sessionDbDto = await this.#sessionDb.get(localId);
-            return (
-                sessionDbDto && (await this.getSessionFromStorage(sessionDbDto))
-            );
+            return sessionDbDto && (await this.#unlockSession(sessionDbDto));
         } catch {
             return undefined;
         }
+    }
+
+    /**
+     * The local ids of the saved sessions: this tab's own first, so that a
+     * reload keeps its account, then the last used first
+     */
+    async getPreferredLocalIds(): Promise<number[]> {
+        const tabLocalId = (await this.#sessionMem.get(undefined))?.localId;
+        const localIds = (await this.#sessionDb.getAllByLastUse()).map(
+            ({ data }) => data.localId,
+        );
+        return tabLocalId !== undefined && localIds.includes(tabLocalId)
+            ? [
+                  tabLocalId,
+                  ...localIds.filter((localId) => localId !== tabLocalId),
+              ]
+            : localIds;
     }
 
     /** Logs out the session `uid` only, not its parent or siblings */
@@ -170,15 +192,14 @@ export class SessionPersistence {
     }
 
     /** Makes `sessionDto` the last used session, and keeps it in memory */
-    async useSession(sessionDto: SessionDto) {
-        const now = Date.now();
+    async useSession({ localId, keyPassword, clientKey }: SessionDto) {
         const memorySessionDto: SessionMemDto = {
-            localId: sessionDto.sessionDbDto.data.localId,
-            keyPassword: sessionDto.keyPassword,
-            clientKey: sessionDto.clientKey,
+            localId,
+            keyPassword,
+            clientKey,
         };
         await Promise.all([
-            this.#sessionDb.setLastUsed(sessionDto.sessionDbDto, now),
+            this.#sessionDb.setLastUsed(localId, Date.now()),
             this.#sessionMem.save(memorySessionDto),
         ]);
     }
@@ -208,7 +229,7 @@ export class SessionPersistence {
                 error,
             );
         }
-        const json = response.json().catch(() => {});
+        const json: unknown = await response.json().catch(() => {});
         if (response.status === 401) {
             throw new SessionAuthError(
                 SessionErrorCode.SessionExpired,
@@ -244,27 +265,24 @@ export class SessionPersistence {
             },
         };
         await this.#sessionDb.save(sessionDbDto);
-        const sessionDto: SessionDto = {
-            sessionDbDto: sessionDbDto,
-            keyPassword: data.keyPassword,
-            clientKey: serializedData,
-        };
+        const sessionDto: SessionDto = { ...data, clientKey: serializedData };
         await this.useSession(sessionDto);
         return sessionDto;
     }
 
-    async getSession(localId: number | undefined): Promise<SessionDto> {
-        const memoryAccountSessionDto =
-            await this.getSessionFromMemory(localId);
-        if (memoryAccountSessionDto) {
-            await this.useSession(memoryAccountSessionDto);
-            return memoryAccountSessionDto;
+    /**
+     * The session saved under `localId`: from this tab's memory, otherwise
+     * unlocked with the API, which drops it if the API no longer accepts it
+     */
+    async getSession(localId: number): Promise<SessionDto> {
+        const memorySessionDto = await this.#getSessionFromMemory(localId);
+        if (memorySessionDto) {
+            await this.useSession(memorySessionDto);
+            return memorySessionDto;
         }
-        const sessionDbDto = await (localId === undefined
-            ? this.#sessionDb.getLastUsed()
-            : this.#sessionDb.get(localId));
+        const sessionDbDto = await this.#sessionDb.get(localId);
         if (sessionDbDto) {
-            const sessionDto = await this.getSessionFromStorage(sessionDbDto);
+            const sessionDto = await this.#unlockSession(sessionDbDto);
             await this.useSession(sessionDto);
             return sessionDto;
         }

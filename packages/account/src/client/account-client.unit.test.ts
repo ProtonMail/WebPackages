@@ -19,7 +19,6 @@ import { AccountClient } from "./account-client.ts";
 import { GetSessionError, type GetSessionResult } from "./session-resolver.ts";
 import { AuthorizeState } from "../authorize/authorize-client.ts";
 import { SessionDb } from "../session/session-db.ts";
-import { serializeSignOutUsers } from "../authorize/signout-parameters.ts";
 import { generateForkSecret } from "../authorize/fork-secret.ts";
 import {
     captureRejection,
@@ -69,8 +68,18 @@ const makeAccountClient = () => {
 const saveSession = (localId: number) =>
     new SessionDb().save(makeDbDto(localId));
 
-const getUsers = (url: URL) =>
-    new URLSearchParams(url.hash.slice(1)).get("sessions");
+/** The sessions the URL signs out at account, as account reads them */
+const getSignedOutSessions = (url: URL): unknown => {
+    const sessions = new URLSearchParams(url.hash.slice(1)).get("sessions");
+    return (
+        sessions &&
+        JSON.parse(
+            new TextDecoder().decode(
+                Uint8Array.fromBase64(sessions, { alphabet: "base64url" }),
+            ),
+        )
+    );
+};
 
 describe("AccountClient options", () => {
     it("are what the README passes", () => {
@@ -283,7 +292,7 @@ describe("AccountClient.session.signOut", () => {
         expect(request?.headers.get("x-pm-uid")).toBe("uid-4");
         expect(url.searchParams.get("reason")).toBe("signout");
         expect(url.searchParams.get("t")).toBe("1");
-        expect(getUsers(url)).toBe(serializeSignOutUsers(["user-4"]));
+        expect(getSignedOutSessions(url)).toEqual([{ l: 4, id: "user-4" }]);
         // Account forks the session the user picks next back to this tab
         expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         expect(
@@ -300,15 +309,15 @@ describe("AccountClient.session.signOut", () => {
         });
 
         expect(url.searchParams.get("reason")).toBe("signout");
-        expect(getUsers(url)).toBeNull();
+        expect(getSignedOutSessions(url)).toBeNull();
     });
 
     it.each([
-        ["with", "user@proton.me", "3"],
-        ["without", undefined, "1"],
+        ["with", "user@proton.me"],
+        ["without", undefined],
     ])(
-        "drops an unauthorized session and signs in again %s its email",
-        async (_, email, forkType) => {
+        "drops an unauthorized session, for account to fork again, %s its email",
+        async (_, email) => {
             const { accountClient, fetch } = makeAccountClient();
             await saveSession(4);
 
@@ -322,10 +331,10 @@ describe("AccountClient.session.signOut", () => {
             // The API no longer accepts it anyway
             expect(fetch).not.toHaveBeenCalled();
             expect(url.searchParams.get("reason")).toBe("expired");
-            expect(url.searchParams.get("t")).toBe(forkType);
+            // Account forks it again if it still has it, or picks by email
+            expect(url.searchParams.get("u")).toBe("4");
+            expect(url.searchParams.has("t")).toBe(false);
             expect(url.searchParams.get("email")).toBe(email ?? null);
-            // Not resumed, it may not be the same user
-            expect(url.searchParams.has("u")).toBe(false);
             expect(
                 AuthorizeState.read(url.searchParams.get("state") ?? ""),
             ).toEqual(new AuthorizeState(null, "fork-secret"));

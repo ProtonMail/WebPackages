@@ -23,8 +23,9 @@ export type SignOutOptions =
     /** The user signs out: the session is revoked, then signed out at account */
     | { type: "signOut"; localId: number }
     /**
-     * The API no longer accepts the session: it's dropped, and the user signs
-     * in again, as `email` if known
+     * The API no longer accepts the session: it's dropped, and account forks
+     * it again if it still has it, otherwise the user signs in again, as
+     * `email` if known
      */
     | { type: "unauthorized"; localId: number; email?: string };
 
@@ -145,12 +146,16 @@ export class AccountClient {
         if (options.type === "unauthorized") {
             return this.#authorizeClient.createAuthorizeUrl({
                 type: "reauthorize",
+                localId: options.localId,
                 email: options.email,
             });
         }
         return this.#authorizeClient.createAuthorizeUrl({
             type: "sign-out",
-            userIds: userId === undefined ? [] : [userId],
+            sessions:
+                userId === undefined
+                    ? []
+                    : [{ localId: options.localId, userId }],
         });
     }
 }

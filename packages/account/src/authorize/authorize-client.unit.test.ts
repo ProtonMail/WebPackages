@@ -153,12 +153,13 @@ describe("AuthorizeParameters", () => {
 
 const makeAuthorizeClient = (
     fetch: typeof window.fetch = () => Promise.reject(new Error("no fetch")),
+    redirectUrl = new URL("https://calendar.proton.me/"),
 ) =>
     new AuthorizeClient({
         fetch,
         app: "proton-calendar",
         accountUrl: new URL("https://account.proton.me"),
-        redirectUrl: new URL("https://calendar.proton.me/"),
+        redirectUrl,
     });
 
 describe("AuthorizeClient.createAuthorizeUrl", () => {
@@ -227,7 +228,7 @@ describe("AuthorizeClient.createAuthorizeUrl", () => {
         });
 
         const url = await makeAuthorizeClient().createAuthorizeUrl(
-            { type: "sign-out", userIds: ["user-id"] },
+            { type: "sign-out", sessions: [{ localId: 1, userId: "user-id" }] },
             { returnTo: "/inbox" },
         );
 
@@ -268,15 +269,18 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
         [{ type: "switch" }, { t: "1" }],
         [{ type: "add-account" }, { t: "3" }],
         [
-            { type: "sign-out", userIds: ["user-id"] },
+            { type: "sign-out", sessions: [{ localId: 1, userId: "user-id" }] },
             { t: "1", reason: "signout" },
         ],
+        // Account forks the session again if it still has it
         [
-            { type: "reauthorize", email: "user@proton.me" },
-            { t: "3", reason: "expired", email: "user@proton.me" },
+            { type: "reauthorize", localId: 2, email: "user@proton.me" },
+            { u: "2", reason: "expired", email: "user@proton.me" },
         ],
-        // It may not be the same user
-        [{ type: "reauthorize" }, { t: "1", reason: "expired" }],
+        [
+            { type: "reauthorize", localId: 2 },
+            { u: "2", reason: "expired" },
+        ],
     ])("requests %o from account as %o", (intent, parameters) => {
         const { searchParams } = makeAuthorizeClient().getAuthorizeLink(intent);
 
@@ -285,15 +289,47 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
         }
     });
 
-    it("signs the users out at account", () => {
+    it("signs the sessions out at account, by local id and user id as account reads them", () => {
         const url = makeAuthorizeClient().getAuthorizeLink({
             type: "sign-out",
-            userIds: ["user-id"],
+            sessions: [{ localId: 1, userId: "user-id" }],
         });
+        const sessions = new URLSearchParams(url.hash.slice(1)).get("sessions");
 
-        expect(new URLSearchParams(url.hash.slice(1)).has("sessions")).toBe(
-            true,
+        expect(
+            JSON.parse(
+                new TextDecoder().decode(
+                    Uint8Array.fromBase64(sessions ?? "", {
+                        alphabet: "base64url",
+                    }),
+                ),
+            ),
+        ).toEqual([{ l: 1, id: "user-id" }]);
+    });
+
+    it("keeps the sign-out hash where URLSearchParams has no size, e.g. Safari 14", () => {
+        const size = Object.getOwnPropertyDescriptor(
+            URLSearchParams.prototype,
+            "size",
         );
+        Object.defineProperty(URLSearchParams.prototype, "size", {
+            get: () => undefined,
+            configurable: true,
+        });
+        try {
+            const url = makeAuthorizeClient().getAuthorizeLink({
+                type: "sign-out",
+                sessions: [{ localId: 1, userId: "user-id" }],
+            });
+
+            expect(new URLSearchParams(url.hash.slice(1)).has("sessions")).toBe(
+                true,
+            );
+        } finally {
+            if (size) {
+                Object.defineProperty(URLSearchParams.prototype, "size", size);
+            }
+        }
     });
 });
 
@@ -342,6 +378,20 @@ describe("AuthorizeClient.parseCallbackUrl", () => {
         ["with a key that isn't base64url", `/login${hash({ sk: "!" })}`],
     ])("reads nothing %s", (_, path) => {
         expect(getDto(path)).toBeUndefined();
+    });
+
+    it("reads the fork at redirectUrl's path, where account sends it", () => {
+        const authorizeClient = makeAuthorizeClient(
+            undefined,
+            new URL("https://calendar.proton.me/auth/callback"),
+        );
+        const parse = (path: string) =>
+            authorizeClient.parseCallbackUrl(
+                new URL(`https://calendar.proton.me${path}${hash({})}`),
+            )?.dto.selector;
+
+        expect(parse("/auth/callback")).toBe("selector");
+        expect(parse("/login")).toBeUndefined();
     });
 });
 

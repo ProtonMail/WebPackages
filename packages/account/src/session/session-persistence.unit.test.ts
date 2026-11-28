@@ -172,8 +172,8 @@ describe("restoreSession from the API", () => {
         expect((error as SessionError).code).toBe(SessionErrorCode.Network);
     });
 
-    it("deletes the session and throws Decryption when decryption fails", async () => {
-        const { persistence, sessionDb } = setup(() =>
+    it("revokes and deletes the session, and throws Decryption, when decryption fails", async () => {
+        const { persistence, sessionDb, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         vi.mocked(decryptKeyPassword).mockRejectedValueOnce(
@@ -187,6 +187,10 @@ describe("restoreSession from the API", () => {
         expect((error as SessionError).localId).toBe(1);
         expect((error as SessionError).cause).toEqual(new Error("bad key"));
         expect(await sessionDb.get(1)).toBeUndefined();
+        const revoke = fetch.mock.calls[1]?.[0];
+        expect(revoke?.method).toBe("DELETE");
+        expect(revoke?.url).toBe("/core/v4/auth?Child=1");
+        expect(revoke?.headers.get("x-pm-uid")).toBe("uid-1");
     });
 });
 

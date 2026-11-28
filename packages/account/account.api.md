@@ -38,8 +38,9 @@ export type SignOutOptions =
           localId: number;
       }
     /**
-     * The API no longer accepts the session: it's dropped, and the user signs
-     * in again, as `email` if known
+     * The API no longer accepts the session: it's dropped, and account forks
+     * it again if it still has it, otherwise the user signs in again, as
+     * `email` if known
      */
     | {
           type: "unauthorized";
@@ -179,6 +180,8 @@ export declare class SessionResolver {
 
 ```ts
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
+import { type SignOutSession } from "./signout-parameters.ts";
+export type { SignOutSession } from "./signout-parameters.ts";
 import type { SaveSessionParams } from "../session/session-persistence.ts";
 export declare const AccountAuthorizeVersion = 2;
 export declare const AccountAuthorizeType: {
@@ -206,7 +209,8 @@ export interface AuthorizeParametersOptions {
     redirectUrl?: string;
     localId?: number;
     email?: string;
-    users?: string[];
+    /** Signed out at account */
+    sessions?: SignOutSession[];
     /**
      * Binds the fork to a fork secret, see
      * {@link AuthorizeClient.createAuthorizeUrl}
@@ -225,17 +229,19 @@ export type AuthorizeIntent =
     | {
           type: "add-account";
       }
-    /** Signs `userIds` out at account, then lets the user pick an account */
+    /** Signs `sessions` out at account, then lets the user pick an account */
     | {
           type: "sign-out";
-          userIds: string[];
+          sessions: SignOutSession[];
       }
     /**
-     * The session is gone: signs in again, as `email` if known, otherwise
-     * letting the user pick, since it may not be the same user
+     * The API no longer accepts the session `localId`: account forks it again
+     * if it still has it, otherwise the user signs in again, as `email` if
+     * known
      */
     | {
           type: "reauthorize";
+          localId: number;
           email?: string;
       };
 /**
@@ -320,7 +326,10 @@ export interface AuthorizeClientOptions {
     app: `proton-${string}`;
     /** Where account is, e.g. `https://account.proton.me` */
     accountUrl: URL;
-    /** Where account sends the user back with the fork, if not the default */
+    /**
+     * Where account sends the user back with the fork, if not the default:
+     * to its path, or to `/login` if that's `/`
+     */
     redirectUrl?: URL;
     /**
      * Asks account for the offline key of sessions signed in with a password,
@@ -382,7 +391,6 @@ export declare class AuthorizeClient {
     /** Logs out the fork's session only, when it isn't needed after all */
     revokeFork({ session, accessToken }: PulledFork): Promise<void>;
 }
-export {};
 ```
 
 ## `./session/session-persistence.ts`
@@ -620,6 +628,20 @@ export declare class AccountSessionsCookie {
      */
     extendLifetime(): void;
 }
+```
+
+## Internal: src/authorize/signout-parameters.ts (not exported, referenced by the API)
+
+```ts
+/** A session to sign out at account, which matches it by both */
+export interface SignOutSession {
+    localId: number;
+    userId: string;
+}
+/** The `#sessions` hash, as account reads it: `[{ l, id }]` */
+export declare const serializeSignOutSessions: (
+    sessions: SignOutSession[],
+) => string;
 ```
 
 ## Internal: src/session/offline-key.ts (not exported, referenced by the API)

@@ -2,7 +2,12 @@ import { importKey } from "@protontech/crypto/subtle/aesGcm.ts";
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
 import { decryptForkPayload, type ForkPayload } from "./fork-payload-crypto.ts";
-import { serializeSignOutUsers } from "./signout-parameters.ts";
+import {
+    type SignOutSession,
+    serializeSignOutSessions,
+} from "./signout-parameters.ts";
+
+export type { SignOutSession } from "./signout-parameters.ts";
 import { generateForkSecret } from "./fork-secret.ts";
 import type { SessionAccessTypeMask } from "../session/access-type.ts";
 import type { SaveSessionParams } from "../session/session-persistence.ts";
@@ -40,7 +45,8 @@ export interface AuthorizeParametersOptions {
     redirectUrl?: string;
     localId?: number;
     email?: string;
-    users?: string[];
+    /** Signed out at account */
+    sessions?: SignOutSession[];
     /**
      * Binds the fork to a fork secret, see
      * {@link AuthorizeClient.createAuthorizeUrl}
@@ -56,13 +62,14 @@ export type AuthorizeIntent =
     | { type: "switch" }
     /** Signs in to another account */
     | { type: "add-account" }
-    /** Signs `userIds` out at account, then lets the user pick an account */
-    | { type: "sign-out"; userIds: string[] }
+    /** Signs `sessions` out at account, then lets the user pick an account */
+    | { type: "sign-out"; sessions: SignOutSession[] }
     /**
-     * The session is gone: signs in again, as `email` if known, otherwise
-     * letting the user pick, since it may not be the same user
+     * The API no longer accepts the session `localId`: account forks it again
+     * if it still has it, otherwise the user signs in again, as `email` if
+     * known
      */
-    | { type: "reauthorize"; email?: string };
+    | { type: "reauthorize"; localId: number; email?: string };
 
 /**
  * `session.get`'s own: resumes the session `localId` at account if it's still
@@ -93,11 +100,11 @@ const getIntentParameters = (
             return {
                 forkType: "switch",
                 reason: "signout",
-                users: intent.userIds,
+                sessions: intent.sessions,
             };
         case "reauthorize":
             return {
-                forkType: intent.email === undefined ? "switch" : "login",
+                localId: intent.localId,
                 reason: "expired",
                 email: intent.email,
             };
@@ -187,11 +194,16 @@ export class AuthorizeParameters {
             );
         }
         const hashParams = new URLSearchParams();
-        if (options.users !== undefined && options.users.length > 0) {
-            hashParams.append("sessions", serializeSignOutUsers(options.users));
+        if (options.sessions !== undefined && options.sessions.length > 0) {
+            hashParams.append(
+                "sessions",
+                serializeSignOutSessions(options.sessions),
+            );
         }
 
-        return `?${searchParams.toString()}${hashParams.size > 0 ? `#${hashParams.toString()}` : ""}`;
+        // Not `hashParams.size`, which Safari only has since 17
+        const hash = hashParams.toString();
+        return `?${searchParams.toString()}${hash ? `#${hash}` : ""}`;
     }
 }
 
@@ -411,7 +423,10 @@ export interface AuthorizeClientOptions {
     app: `proton-${string}`;
     /** Where account is, e.g. `https://account.proton.me` */
     accountUrl: URL;
-    /** Where account sends the user back with the fork, if not the default */
+    /**
+     * Where account sends the user back with the fork, if not the default:
+     * to its path, or to `/login` if that's `/`
+     */
     redirectUrl?: URL;
     /**
      * Asks account for the offline key of sessions signed in with a password,
@@ -442,7 +457,12 @@ export class AuthorizeClient {
     }
 
     parseCallbackUrl(url: URL) {
-        if (url.pathname === "/login") {
+        // Where account sends the fork, see `getRedirectForkUrl` in the clients repo
+        const callbackPath =
+            this.#redirectUrl && this.#redirectUrl.pathname !== "/"
+                ? this.#redirectUrl.pathname
+                : "/login";
+        if (url.pathname === callbackPath) {
             const hashParameters = new URLSearchParams(url.hash.slice(1));
             return AuthorizeCallbackParameters.parse(hashParameters);
         }

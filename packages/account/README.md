@@ -110,7 +110,7 @@ Pass `email`, e.g. from `?email=`, to get the account with that address. Without
 The app must serve:
 
 - `/api` on its own origin, proxied to the Proton API. The session lives in cookies set on that origin.
-- `/login`, where account sends the user back with the fork in the URL hash. Serve the app there too, and call `session.get` as above.
+- `/login`, where account sends the user back with the fork in the URL hash, or `redirectUrl`'s path if it isn't `/`. Serve the app there too, and call `session.get` as above.
 
 `app` must be an app account knows: account uses it to find where to send the user back. On `localhost`, the example uses production account, so `/api` must proxy to the production API. Pass `redirectUrl: new URL("/", url.origin)` too, so account sends the user back to `localhost`.
 

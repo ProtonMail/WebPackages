@@ -148,6 +148,8 @@ export class SessionPersistence {
         try {
             return await decryptSession(sessionDbDto, json.ClientKey);
         } catch (error) {
+            // Unusable here, so revoked, or it would stay signed in on the API
+            await this.revokeSession(sessionDbDto.data.uid);
             await this.#sessionDb.delete(sessionDbDto).catch(() => {});
             throw new SessionAuthError({
                 code: SessionErrorCode.Decryption,

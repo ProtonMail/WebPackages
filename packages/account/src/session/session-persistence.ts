@@ -206,6 +206,10 @@ export class SessionPersistence {
         ]);
     }
 
+    /**
+     * Saves the session under its local id, makes it the one in use, and
+     * revokes the session saved there before, if it's another one
+     */
     async saveSession(data: SaveSessionParams): Promise<SessionDto> {
         const { serializedData, key } = await generateClientKey();
 
@@ -266,9 +270,15 @@ export class SessionPersistence {
                 usedAt: now,
             },
         };
+        const replaced = await this.#sessionDb.get(data.localId);
         await this.#sessionDb.save(sessionDbDto);
         const sessionDto: SessionDto = { ...data, clientKey: serializedData };
         await this.useSession(sessionDto);
+        // Only now, so that it's still there if the new one can't be saved.
+        // Even if it wasn't checked, e.g. offline: this app forgets it now.
+        if (replaced && replaced.data.uid !== data.uid) {
+            await this.revokeSession(replaced.data.uid);
+        }
         return sessionDto;
     }
 

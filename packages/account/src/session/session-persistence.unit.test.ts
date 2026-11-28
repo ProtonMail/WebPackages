@@ -291,6 +291,58 @@ describe("saveSession", () => {
         expect(request?.headers.get("x-pm-uid")).toBe("uid-1");
     });
 
+    describe("over a saved session", () => {
+        const getRequests = (fetch: ReturnType<typeof setup>["fetch"]) =>
+            fetch.mock.calls.map(
+                ([request]) =>
+                    `${request.method} ${request.url} ${request.headers.get("x-pm-uid")}`,
+            );
+
+        it("revokes the session it replaces, once the new one is saved", async () => {
+            const { persistence, sessionDb, fetch } = setup(() =>
+                jsonResponse(200, {}),
+            );
+            await sessionDb.save(makeDbDto(1));
+
+            await persistence.saveSession({ ...params, uid: "new-uid" });
+
+            expect(getRequests(fetch)).toEqual([
+                "put /auth/v4/sessions/local/key new-uid",
+                "DELETE /core/v4/auth?Child=1 uid-1",
+            ]);
+            expect((await sessionDb.get(1))?.data.uid).toBe("new-uid");
+        });
+
+        it("doesn't revoke the session it saves again", async () => {
+            const { persistence, sessionDb, fetch } = setup(() =>
+                jsonResponse(200, {}),
+            );
+            await sessionDb.save(makeDbDto(1));
+
+            await persistence.saveSession(params);
+
+            expect(getRequests(fetch)).toEqual([
+                "put /auth/v4/sessions/local/key uid-1",
+            ]);
+        });
+
+        it("keeps the saved session when the new one can't be saved", async () => {
+            const { persistence, sessionDb, fetch } = setup(() =>
+                jsonResponse(500, {}),
+            );
+            await sessionDb.save(makeDbDto(1));
+
+            await expect(
+                persistence.saveSession({ ...params, uid: "new-uid" }),
+            ).rejects.toBeInstanceOf(SessionError);
+
+            expect(getRequests(fetch)).toEqual([
+                "put /auth/v4/sessions/local/key new-uid",
+            ]);
+            expect((await sessionDb.get(1))?.data.uid).toBe("uid-1");
+        });
+    });
+
     it("persists the access type with the session", async () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(200, {}));
 

@@ -80,7 +80,7 @@ export class AccountClient {
     /**
      * Gets the session: from the fork if `url` is account's callback, from
      * storage otherwise. If there's none, returns where to send the user to
-     * get one.
+     * get one. A call while one for the same URL runs gets its result.
      */
     getSession<T>(
         params: SessionBootstrapParameters<T>,

@@ -475,8 +475,18 @@ describe("AuthorizeClient fork session", () => {
         await authorizeClient.setForkCookies(fork);
 
         expect(getRequest()?.url).toBe("/core/v4/auth/cookies");
+        expect(getRequest()?.headers.get("x-pm-uid")).toBe("uid");
         expect(getRequest()?.headers.get("authorization")).toBe(
             "Bearer access-token",
+        );
+        // What Slim-API's CreateCookieInput takes
+        expect(getRequest()?.body).toBe(
+            JSON.stringify({
+                ResponseType: "token",
+                GrantType: "refresh_token",
+                RefreshToken: "refresh-token",
+                Persistent: 1,
+            }),
         );
     });
 

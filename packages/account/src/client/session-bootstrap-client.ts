@@ -96,6 +96,10 @@ export class SessionBootstrapClient {
     #authorizeClient: AuthorizeClient;
     #sessionPersistence: SessionPersistence;
     #sessionsStorage: SessionsStorage;
+    #pendingSessions = new Map<
+        string,
+        Promise<SessionBootstrapResult<unknown>>
+    >();
 
     constructor({
         authorizeClient,
@@ -129,20 +133,15 @@ export class SessionBootstrapClient {
             await this.#sessionPersistence.useSession(existing);
             return existing;
         }
-        let session: SessionDto;
         try {
             await this.#authorizeClient.setForkCookies(fork);
-            session = await this.#sessionPersistence.saveSession(fork.session);
+            // Revokes the session it replaces
+            return await this.#sessionPersistence.saveSession(fork.session);
         } catch (error) {
             // A reload pulls the fork again, as a new session
             await this.#authorizeClient.revokeFork(fork);
             throw error;
         }
-        // Only now, so that it's still there if the fork can't be used
-        if (existing) {
-            await this.#sessionPersistence.revokeSession(existing.uid);
-        }
-        return session;
     }
 
     async getSessionFromCallback<T>({
@@ -276,7 +275,29 @@ export class SessionBootstrapClient {
         }
     }
 
-    async getSession<T>({
+    /**
+     * A call for the same URL, local id and email while one runs gets its
+     * result: a fork can be pulled once, so a second call, e.g. from a React
+     * effect under StrictMode, would fail its pull and send the user to
+     * account.
+     */
+    getSession<T>(
+        parameters: SessionBootstrapParameters<T>,
+    ): Promise<SessionBootstrapResult<T>> {
+        const { url, localId, email } = parameters;
+        const key = JSON.stringify([url.href, localId, email]);
+        let pending = this.#pendingSessions.get(key);
+        if (!pending) {
+            pending = this.#getSession(parameters).finally(() =>
+                this.#pendingSessions.delete(key),
+            );
+            this.#pendingSessions.set(key, pending);
+        }
+        // The same app code made both calls, with the same data type
+        return pending as Promise<SessionBootstrapResult<T>>;
+    }
+
+    async #getSession<T>({
         url,
         localId,
         email,

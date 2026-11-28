@@ -65,7 +65,7 @@ export declare class AccountClient {
     /**
      * Gets the session: from the fork if `url` is account's callback, from
      * storage otherwise. If there's none, returns where to send the user to
-     * get one.
+     * get one. A call while one for the same URL runs gets its result.
      */
     getSession<T>(
         params: SessionBootstrapParameters<T>,
@@ -172,12 +172,15 @@ export declare class SessionBootstrapClient {
         email?: string;
         data: T;
     }): Promise<SessionBootstrapResult<T>>;
-    getSession<T>({
-        url,
-        localId,
-        email,
-        data,
-    }: SessionBootstrapParameters<T>): Promise<SessionBootstrapResult<T>>;
+    /**
+     * A call for the same URL, local id and email while one runs gets its
+     * result: a fork can be pulled once, so a second call, e.g. from a React
+     * effect under StrictMode, would fail its pull and send the user to
+     * account.
+     */
+    getSession<T>(
+        parameters: SessionBootstrapParameters<T>,
+    ): Promise<SessionBootstrapResult<T>>;
 }
 ```
 
@@ -449,6 +452,10 @@ export declare class SessionPersistence {
     revokeSession(uid: string): Promise<void>;
     /** Makes `sessionDto` the last used session, and keeps it in memory */
     useSession({ localId, keyPassword, clientKey }: SessionDto): Promise<void>;
+    /**
+     * Saves the session under its local id, makes it the one in use, and
+     * revokes the session saved there before, if it's another one
+     */
     saveSession(data: SaveSessionParams): Promise<SessionDto>;
     /**
      * The session saved under `localId`: from this tab's memory, otherwise

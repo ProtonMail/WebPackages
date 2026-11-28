@@ -8,6 +8,11 @@ import {
     vi,
 } from "vitest";
 import "fake-indexeddb/auto";
+import {
+    encryptData,
+    generateKey,
+    importKey,
+} from "@protontech/crypto/subtle/aesGcm.ts";
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { CookieStorage } from "@protontech/web-utils/cookie-storage.ts";
 import { AccountClient } from "./account-client.ts";
@@ -69,6 +74,82 @@ describe("AccountClient options", () => {
             accountUrl: URL;
             redirectUrl?: URL;
         }>();
+    });
+});
+
+describe("AccountClient.getSession from a fork", () => {
+    /** A fork for local id 4 from account, as the callback URL brings it */
+    const makeFork = async () => {
+        const key = generateKey();
+        const payload = await encryptData(
+            await importKey(key),
+            new TextEncoder().encode(
+                JSON.stringify({
+                    type: "default",
+                    keyPassword: "key-password",
+                }),
+            ),
+            new TextEncoder().encode("fork"),
+        );
+        const hash = new URLSearchParams({
+            selector: "selector",
+            sk: key.toBase64({ alphabet: "base64url" }),
+            state: "state",
+            p: "1",
+            tr: "0",
+            pv: "3",
+        });
+        return {
+            url: new URL(`https://calendar.proton.me/login#${hash}`),
+            pullForkResponse: {
+                UID: "fork-uid",
+                LocalID: 4,
+                UserID: "user-4",
+                AccessToken: "access-token",
+                RefreshToken: "refresh-token",
+                Payload: payload.toBase64(),
+                AccessType: 0,
+            },
+        };
+    };
+
+    it("revokes the saved session it replaces, even one the API couldn't check", async () => {
+        vi.stubGlobal("window", { name: "" });
+        const { url, pullForkResponse } = await makeFork();
+        const fetch = vi.fn((request: Request) => {
+            const route = `${request.method} ${request.url}`;
+            if (route === "get /auth/v4/sessions/forks/selector") {
+                return Promise.resolve(Response.json(pullForkResponse));
+            }
+            // Session 4, saved before, can't be checked for now
+            if (route === "get /auth/v4/sessions/local/key") {
+                return Promise.resolve(new Response(null, { status: 503 }));
+            }
+            return Promise.resolve(Response.json({}));
+        });
+        const accountClient = new AccountClient({
+            fetch: fetch as unknown as typeof window.fetch,
+            cookieStorage: {
+                getCookie: () => undefined,
+                setCookie: () => {},
+            } as unknown as CookieStorage,
+            url,
+            app: "proton-calendar",
+            accountUrl: new URL("https://account.proton.me"),
+        });
+        await saveSession(4);
+
+        const result = await accountClient.getSession({ url, data: null });
+
+        expect(result.type === "authenticated" && result.session.uid).toBe(
+            "fork-uid",
+        );
+        expect(
+            fetch.mock.calls
+                .map(([request]) => request)
+                .filter(({ method }) => method === "DELETE")
+                .map((request) => request.headers.get("x-pm-uid")),
+        ).toEqual(["uid-4"]);
     });
 });
 

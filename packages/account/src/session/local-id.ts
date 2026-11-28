@@ -19,48 +19,46 @@ export const getValidLocalId = (localID = ""): number | undefined => {
     }
 };
 
-export const getLocalIdFromPathname = (
-    pathname: string,
-): number | undefined => {
-    const maybeLocalID = /^\/?u\/([^/]+)\/?/.exec(pathname)?.[1];
-    return getValidLocalId(maybeLocalID);
+/**
+ * Reads every leading `/u/<localId>` off `pathname`. The local id is the
+ * first one's. A `/u` without a valid local id is dropped, and what follows it
+ * kept.
+ */
+const parseLocalIdPathname = (pathname: string) => {
+    let rest = stripLeadingSlash(pathname);
+    let localId: number | undefined;
+    for (
+        let first = true;
+        rest === "u" || rest.startsWith("u/");
+        first = false
+    ) {
+        rest = stripLeadingSlash(rest.slice(1));
+        const segment = rest.split("/", 1)[0] ?? "";
+        const segmentLocalId = getValidLocalId(segment);
+        if (segmentLocalId !== undefined) {
+            rest = stripLeadingSlash(rest.slice(segment.length));
+            if (first) {
+                localId = segmentLocalId;
+            }
+        }
+    }
+    return { localId, pathname: `/${rest}` };
 };
+
+export const getLocalIdFromPathname = (pathname: string): number | undefined =>
+    parseLocalIdPathname(pathname).localId;
 
 export const getLocalIdBasename = (basename = "", localID?: number): string => {
     if (localID === undefined) {
         return basename;
     }
-    const localIDPathBase = getLocalIdPath(localID);
-    const joined = [basename, localIDPathBase].filter(Boolean).join("/");
-    return joined ? `/${joined}` : basename;
+    return `/${[basename.replace(/^\/+|\/+$/g, ""), getLocalIdPath(localID)]
+        .filter(Boolean)
+        .join("/")}`;
 };
 
-export const getPathnameWithoutLocalId = (pathname: string): string => {
-    const strippedPathname = stripLeadingSlash(pathname);
-
-    if (strippedPathname === "u") {
-        return "/";
-    }
-
-    const pathnamePrefix = "u/";
-    if (strippedPathname.startsWith(pathnamePrefix)) {
-        // Strip out the 'u/' part
-        let value = stripLeadingSlash(
-            strippedPathname.slice(pathnamePrefix.length),
-        );
-
-        const localID = getLocalIdFromPathname(`${pathnamePrefix}${value}`);
-        // If there is a valid local id, also strip out that
-        if (localID !== undefined) {
-            value = value.slice(`${localID}`.length);
-        }
-
-        // Keep stripping /u prefix if it exists
-        return getPathnameWithoutLocalId(value);
-    }
-
-    return `/${strippedPathname}`;
-};
+export const getPathnameWithoutLocalId = (pathname: string): string =>
+    parseLocalIdPathname(pathname).pathname;
 
 export class LocalIdUrl {
     localId: number | undefined;
@@ -74,14 +72,9 @@ export class LocalIdUrl {
     }
 
     static fromUrl(url: URL) {
-        const pathname = url.pathname;
-
+        const { localId, pathname } = parseLocalIdPathname(url.pathname);
         const result = new URL(url);
-        result.pathname = getPathnameWithoutLocalId(pathname);
-
-        const localId = getLocalIdFromPathname(pathname);
-        const basename = getLocalIdBasename("", localId);
-
-        return new LocalIdUrl(localId, basename, result);
+        result.pathname = pathname;
+        return new LocalIdUrl(localId, getLocalIdBasename("", localId), result);
     }
 }

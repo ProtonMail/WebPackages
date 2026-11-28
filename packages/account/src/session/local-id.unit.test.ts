@@ -32,7 +32,9 @@ describe("getLocalIdFromPathname", () => {
         ["/u/abc/inbox", undefined],
         ["/inbox/u/1", undefined],
         ["/user/1", undefined],
-        ["//u/1/inbox", undefined],
+        ["//u/1/inbox", 1],
+        ["/u//1/inbox", 1],
+        ["/u/abc/u/1", undefined],
     ])("reads %o as %o", (pathname, localId) => {
         expect(getLocalIdFromPathname(pathname)).toBe(localId);
     });
@@ -51,9 +53,9 @@ describe("getPathnameWithoutLocalId", () => {
         ["/u/1/u/2/inbox", "/inbox"],
         // Not a local id, only /u is dropped
         ["/u/abc/inbox", "/abc/inbox"],
-        // Current behaviour, see docs/pending-decisions.md P13
-        ["/u/007/inbox", "/07/inbox"],
+        ["/u/007/inbox", "/inbox"],
         ["//u/1/inbox", "/inbox"],
+        ["/u//1/inbox", "/inbox"],
     ])("turns %o into %o", (pathname, result) => {
         expect(getPathnameWithoutLocalId(pathname)).toBe(result);
     });
@@ -66,8 +68,8 @@ describe("getLocalIdBasename", () => {
         ["", undefined, ""],
         ["app", 3, "/app/u/3"],
         ["app", undefined, "app"],
-        // Current behaviour: a basename starting with / doubles it
-        ["/app", 3, "//app/u/3"],
+        ["/app", 3, "/app/u/3"],
+        ["/app/", 3, "/app/u/3"],
     ] as const)("joins %o and %o into %o", (basename, localId, result) => {
         expect(getLocalIdBasename(basename, localId)).toBe(result);
     });

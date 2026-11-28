@@ -375,32 +375,28 @@ describe("getSessionFromCallback", () => {
             ["a non-persistent", { persistent: false }],
             ["a trusted", { trusted: true }],
             ["a pre-password-change", { keyPassword: "old-kp" }],
-        ])("revokes %s session and uses the fork", async (_, changes) => {
-            const {
-                authorizeClient,
-                sessionPersistence,
-                fork,
-                saved,
-                getSession,
-            } = setup(makeExisting(changes));
+        ])(
+            "replaces %s session with the fork, which saveSession revokes",
+            async (_, changes) => {
+                const {
+                    authorizeClient,
+                    sessionPersistence,
+                    fork,
+                    saved,
+                    getSession,
+                } = setup(makeExisting(changes));
 
-            expect(await getSession()).toBe(saved);
+                expect(await getSession()).toBe(saved);
 
-            expect(sessionPersistence.revokeSession).toHaveBeenCalledWith(
-                "old-uid",
-            );
-            expect(authorizeClient.revokeFork).not.toHaveBeenCalled();
-            expect(authorizeClient.setForkCookies).toHaveBeenCalledWith(fork);
-            expect(sessionPersistence.saveSession).toHaveBeenCalledWith(
-                fork.session,
-            );
-            // Only once the fork is saved, so it's still there if it fails
-            expect(
-                sessionPersistence.revokeSession.mock.invocationCallOrder[0],
-            ).toBeGreaterThan(
-                sessionPersistence.saveSession.mock.invocationCallOrder[0] ?? 0,
-            );
-        });
+                expect(authorizeClient.revokeFork).not.toHaveBeenCalled();
+                expect(authorizeClient.setForkCookies).toHaveBeenCalledWith(
+                    fork,
+                );
+                expect(sessionPersistence.saveSession).toHaveBeenCalledWith(
+                    fork.session,
+                );
+            },
+        );
 
         it.each([
             ["its cookies can't be set", "setForkCookies"],
@@ -938,6 +934,98 @@ describe("getSession", () => {
         expect(sessionPersistence.getSession).not.toHaveBeenCalled();
         // Extends the iaas cookie's lifetime
         expect(sessionsStorage.update).toHaveBeenCalledTimes(1);
+    });
+
+    describe("called again while running", () => {
+        const callbackUrl = new URL("https://app.example/login#selector=x");
+
+        /** The fork is pulled once `pull` is called */
+        const setupPendingPull = () => {
+            const { client, authorizeClient, sessionPersistence } =
+                makeClient();
+            authorizeClient.getCallbackParameters.mockReturnValue(
+                makeCallbackParams(),
+            );
+            let pull = () => {};
+            authorizeClient.pullFork.mockImplementation(
+                () =>
+                    new Promise((resolve) => {
+                        pull = () => resolve(makeFork());
+                    }),
+            );
+            sessionPersistence.saveSession.mockResolvedValue(makeSessionDto());
+            return { client, authorizeClient, pull: () => pull() };
+        };
+
+        it("shares the call for the same URL, which pulls the fork once", async () => {
+            const { client, authorizeClient, pull } = setupPendingPull();
+
+            // E.g. a React effect, run twice under StrictMode
+            const first = client.getSession({ url: callbackUrl, data: null });
+            const second = client.getSession({ url: callbackUrl, data: null });
+            pull();
+            const results = await Promise.all([first, second]);
+
+            expect(authorizeClient.pullFork).toHaveBeenCalledTimes(1);
+            expect(results[0].type).toBe("authenticated");
+            expect(results[1]).toBe(results[0]);
+        });
+
+        it("makes a new call once the first is done", async () => {
+            const { client, authorizeClient, pull } = setupPendingPull();
+
+            const first = client.getSession({ url: callbackUrl, data: null });
+            pull();
+            await first;
+            const second = client.getSession({ url: callbackUrl, data: null });
+            pull();
+            await second;
+
+            expect(authorizeClient.pullFork).toHaveBeenCalledTimes(2);
+        });
+
+        it("shares a failure too, then makes a new call", async () => {
+            const { client, authorizeClient } = makeClient();
+            authorizeClient.getCallbackParameters.mockReturnValue(
+                makeCallbackParams(),
+            );
+            authorizeClient.pullFork.mockRejectedValue(new Error("unexpected"));
+
+            const results = await Promise.allSettled([
+                client.getSession({ url: callbackUrl, data: null }),
+                client.getSession({ url: callbackUrl, data: null }),
+            ]);
+            await client
+                .getSession({ url: callbackUrl, data: null })
+                .catch(() => {});
+
+            expect(results.map(({ status }) => status)).toEqual([
+                "rejected",
+                "rejected",
+            ]);
+            expect(authorizeClient.pullFork).toHaveBeenCalledTimes(2);
+        });
+
+        it("doesn't share calls for other sessions", async () => {
+            const { client, sessionPersistence } = makeClient();
+            sessionPersistence.getSession.mockImplementation((localId) =>
+                Promise.resolve(makeSessionDto(localId)),
+            );
+            const url = new URL("https://app.example/");
+
+            const results = await Promise.all([
+                client.getSession({ url, localId: 1, data: null }),
+                client.getSession({ url, localId: 2, data: null }),
+            ]);
+
+            expect(
+                results.map(
+                    (result) =>
+                        result.type === "authenticated" &&
+                        result.session.localId,
+                ),
+            ).toEqual([1, 2]);
+        });
     });
 
     it("sends the user to account for an email without a local id, not to the last used session", async () => {

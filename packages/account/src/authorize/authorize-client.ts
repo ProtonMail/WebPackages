@@ -364,14 +364,12 @@ interface GetForkSelectorDto {
     AccessType: SessionAccessTypeMask;
 }
 
+/** The UID comes from `x-pm-uid` */
 interface PostCookiesDto {
-    UID: string;
+    ResponseType: "token";
+    GrantType: "refresh_token";
     RefreshToken: string;
-    State: string;
-    RedirectURI?: string;
     Persistent: number;
-    ResponseType: string;
-    GrantType: string;
 }
 
 export class AuthorizeError extends Error {
@@ -558,13 +556,10 @@ export class AuthorizeClient {
     /** Sets the auth cookies of the fork's session, so that it can be used */
     async setForkCookies({ session, accessToken, refreshToken }: PulledFork) {
         const cookiesData: PostCookiesDto = {
-            UID: session.uid,
-            RefreshToken: refreshToken,
-            Persistent: Number(session.persistent),
-            State: "test", // Needed?
-            RedirectURI: "https://protonmail.com",
             ResponseType: "token",
             GrantType: "refresh_token",
+            RefreshToken: refreshToken,
+            Persistent: Number(session.persistent),
         };
         const postCookiesResponse = await this.#fetch(
             new Request(`/core/v4/auth/cookies`, {

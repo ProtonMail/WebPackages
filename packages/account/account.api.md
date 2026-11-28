@@ -669,6 +669,7 @@ import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import type { AccountSessionsCookie } from "./account-sessions-cookie.ts";
 import type { SessionStore } from "../session/session-store.ts";
 import type { SessionAccessTypeMask } from "../session/access-type.ts";
+import type { SessionSource } from "../session/session-source.ts";
 /** A signed-in session, as `auth/v4/sessions/local` lists it */
 export interface LocalSessionDto {
     UID: string;
@@ -678,6 +679,18 @@ export interface LocalSessionDto {
     UserID: string;
     PrimaryEmail?: string;
     AccessType: SessionAccessTypeMask;
+}
+/** A session saved in this app, without its secrets */
+export interface SavedSession {
+    localId: number;
+    uid: string;
+    userId: string;
+    persistent: boolean;
+    trusted: boolean;
+    accessTypeMask: SessionAccessTypeMask;
+    source: SessionSource;
+    /** When it was saved, in milliseconds since the epoch */
+    persistedAt: number;
 }
 export declare class AccountSessionsClient {
     #private;
@@ -696,6 +709,25 @@ export declare class AccountSessionsClient {
      * cookie. Asks the API again only once those change.
      */
     list(): Promise<LocalSessionDto[]>;
+    /**
+     * The sessions saved in this app, the last used first, without asking the
+     * API: e.g. to keep the local data of their users only. Some may no
+     * longer be accepted, which `list` finds out.
+     */
+    listSaved(): Promise<SavedSession[]>;
+    /**
+     * Whether a session may be signed in, without the API: account's `iaas`
+     * cookie when it lists any, otherwise the sessions saved in this app,
+     * which may include one the API no longer accepts
+     */
+    mayHaveSessions(): Promise<boolean>;
+    /**
+     * Asks the API about each saved session, one after the other, forgets the
+     * ones it no longer accepts, and lists the rest, the last used first: e.g.
+     * to tell whether the user has any before loading. A session the API
+     * doesn't answer about is kept.
+     */
+    checkSaved(): Promise<SavedSession[]>;
 }
 ```
 

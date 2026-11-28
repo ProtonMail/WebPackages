@@ -133,7 +133,7 @@ window.location.assign(
 
 `{ type: "add-account" }` and `{ type: "sign-up" }` work the same way. `{ type: "sign-in" }` lets account pick: its only signed-in account without asking, e.g. for a link to a document without a local id. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
 
-`accountClient.accounts.list()` returns the signed-in sessions this app knows, the current one included, e.g. for an account menu: link each to `/u/${session.LocalID}/`, labelled with `DisplayName` or `PrimaryEmail`. It asks the API only when those sessions change, so it's cheap to call whenever the menu opens.
+`accountClient.accounts.list()` returns the signed-in sessions this app knows, the current one included, e.g. for an account menu: link each to `/u/${session.LocalID}/`, labelled with `DisplayName` or `PrimaryEmail`. It asks the API only when those sessions change, so it's cheap to call whenever the menu opens. `accountClient.accounts.listSaved()` lists the sessions saved in this app, without the API, e.g. to keep the local data of their users only. `accountClient.accounts.mayHaveSessions()` says, also without the API, whether a session may be signed in: account's `iaas` cookie when it lists any, otherwise the saved sessions. `accountClient.accounts.checkSaved()` first asks the API about each, one after the other, and forgets the ones it refuses, e.g. to tell before loading whether the user has any.
 
 ## Sessions saved by the clients repo
 

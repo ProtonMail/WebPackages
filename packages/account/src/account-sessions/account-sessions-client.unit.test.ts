@@ -321,3 +321,128 @@ describe("list cleanup of inactive sessions", () => {
         expect(keyUids).toHaveLength(0);
     });
 });
+
+describe("listSaved", () => {
+    it("lists the saved sessions without their secrets, the last used first, without the API", async () => {
+        const fetch = makeFetch({ network: [1, 2] });
+        const sessionDb = new SessionDb();
+        await sessionDb.save(makeDbDto(1, 1000, 100));
+        await sessionDb.save(makeDbDto(2, 2000, 200));
+        const client = new AccountSessionsClient({
+            fetch: fetch as unknown as typeof window.fetch,
+            accountSessionsCookie: makeCookie(),
+            sessionDb,
+        });
+
+        expect(await client.listSaved()).toEqual(
+            [2, 1].map((localId) => ({
+                localId,
+                uid: `uid-${localId}`,
+                userId: `user-${localId}`,
+                persistent: true,
+                trusted: true,
+                accessTypeMask: 0,
+                source: 0,
+                persistedAt: localId * 100,
+            })),
+        );
+        expect(fetch).not.toHaveBeenCalled();
+    });
+});
+
+describe("checkSaved", () => {
+    /** The client key requests of `uids`: 401 for `refused`, no answer for `offline`, 200 otherwise */
+    const makeKeyFetch = ({
+        refused = [],
+        offline = [],
+        onRequest,
+    }: {
+        refused?: string[];
+        offline?: string[];
+        onRequest?: (uid: string) => Promise<void>;
+    }) =>
+        vi.fn(async (request: Request) => {
+            const uid = request.headers.get("x-pm-uid") ?? "";
+            await onRequest?.(uid);
+            if (offline.includes(uid)) {
+                throw new TypeError("Failed to fetch");
+            }
+            return new Response(JSON.stringify({ ClientKey: "key" }), {
+                status: refused.includes(uid) ? 401 : 200,
+            });
+        });
+
+    const setup = async (fetch: ReturnType<typeof makeKeyFetch>) => {
+        const sessionDb = new SessionDb();
+        for (const localId of [1, 2, 3]) {
+            await sessionDb.save(makeDbDto(localId, localId * 1000));
+        }
+        const client = new AccountSessionsClient({
+            fetch: fetch as unknown as typeof window.fetch,
+            accountSessionsCookie: makeCookie(),
+            sessionDb,
+        });
+        return { client, sessionDb };
+    };
+
+    it("forgets the sessions the API refuses, keeps the ones it doesn't answer about, and lists the rest", async () => {
+        const fetch = makeKeyFetch({ refused: ["uid-2"], offline: ["uid-1"] });
+        const { client, sessionDb } = await setup(fetch);
+
+        const kept = await client.checkSaved();
+
+        expect(kept.map(({ localId }) => localId)).toEqual([3, 1]);
+        expect(
+            (await sessionDb.getAll())
+                .map(({ data }) => data.localId)
+                .sort((a, b) => a - b),
+        ).toEqual([1, 3]);
+        // One after the other, the last used first
+        expect(
+            fetch.mock.calls.map(([request]) =>
+                request.headers.get("x-pm-uid"),
+            ),
+        ).toEqual(["uid-3", "uid-2", "uid-1"]);
+    });
+
+    it("keeps a session saved at the local id of a refused one since", async () => {
+        const sessionDb = new SessionDb();
+        const fetch = makeKeyFetch({
+            refused: ["uid-2"],
+            // e.g. another tab saves a new session there meanwhile
+            onRequest: async (uid) => {
+                if (uid === "uid-2") {
+                    await sessionDb.save({
+                        ...makeDbDto(2),
+                        data: { ...makeDbDto(2).data, uid: "new-uid" },
+                    });
+                }
+            },
+        });
+        await sessionDb.save(makeDbDto(2));
+        const client = new AccountSessionsClient({
+            fetch: fetch as unknown as typeof window.fetch,
+            accountSessionsCookie: makeCookie(),
+            sessionDb,
+        });
+
+        expect(await client.checkSaved()).toEqual([]);
+        expect((await sessionDb.get(2))?.data.uid).toBe("new-uid");
+    });
+});
+
+describe("mayHaveSessions", () => {
+    it.each([
+        ["account's cookie lists one", [3], [], true],
+        ["one is saved and there's no cookie", undefined, [1], true],
+        ["one is saved and the cookie lists none", [], [1], true],
+        ["the cookie lists none and none is saved", [], [], false],
+        ["there's no cookie and none is saved", undefined, [], false],
+    ])("says %s, without the API", async (_, stored, db, expected) => {
+        const fetch = makeFetch({ network: [] });
+        const { client } = await setupClient({ db, stored, fetch });
+
+        expect(await client.mayHaveSessions()).toBe(expected);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+});

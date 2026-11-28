@@ -125,7 +125,7 @@ window.location.assign(
 );
 ```
 
-`{ type: "add-account" }` and `{ type: "sign-up" }` work the same way. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
+`{ type: "add-account" }` and `{ type: "sign-up" }` work the same way. `{ type: "sign-in" }` lets account pick: its only signed-in account without asking, e.g. for a link to a document without a local id. For an `href` that may open in a new tab, use `accountClient.authorize.getLink(intent)`.
 
 `accountClient.accounts.list()` returns the signed-in sessions this app knows, the current one included, e.g. for an account menu: link each to `/u/${session.LocalID}/`, labelled with `DisplayName` or `PrimaryEmail`. It asks the API only when those sessions change, so it's cheap to call whenever the menu opens.
 

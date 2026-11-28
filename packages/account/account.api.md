@@ -201,6 +201,14 @@ export interface AuthorizeParametersOptions {
 }
 /** Why the app sends the user to account, which forks a session back to it */
 export type AuthorizeIntent =
+    /**
+     * Signs in with an account signed in at account: the only one without
+     * asking, otherwise the one the user picks there. Without one, the user
+     * signs in.
+     */
+    | {
+          type: "sign-in";
+      }
     /** Lets the user pick an account, or sign in to another one */
     | {
           type: "switch";

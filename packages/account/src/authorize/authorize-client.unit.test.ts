@@ -269,6 +269,8 @@ describe("AuthorizeClient.getAuthorizeLink", () => {
     });
 
     it.each<[AuthorizeIntent, Record<string, string>]>([
+        // Account signs in with its only account, or asks
+        [{ type: "sign-in" }, {}],
         [{ type: "switch" }, { t: "1" }],
         [{ type: "add-account" }, { t: "3" }],
         [{ type: "sign-up" }, { t: "2" }],

@@ -1,13 +1,16 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
-import { SessionDb, type SessionDbDto } from "./session-db.ts";
+import {
+    SessionDb,
+    type SessionDbDto,
+    type SessionStore,
+} from "./session-db.ts";
 import { TabSessionCache, type TabSessionDto } from "./tab-session-cache.ts";
 import { generateClientKey, importClientKey } from "./client-key.ts";
-import { encryptKeyPassword } from "./key-password-crypto.ts";
 import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
 import type { SessionSource } from "./session-source.ts";
-import { type OfflineKey, encryptOfflineKey } from "./offline-key.ts";
+import type { OfflineKey } from "./offline-key.ts";
 import { decryptSession, toSession } from "./decrypt-session.ts";
 
 export type { OfflineKey } from "./offline-key.ts";
@@ -84,7 +87,7 @@ export class SessionAuthError extends SessionError {}
 
 export class SessionPersistence {
     #fetch: ProtonFetch["fetch"];
-    #sessionDb: SessionDb;
+    #sessionDb: SessionStore;
     #tabSessionCache: TabSessionCache;
 
     constructor({
@@ -93,7 +96,7 @@ export class SessionPersistence {
         tabSessionCache = new TabSessionCache(),
     }: {
         fetch: ProtonFetch["fetch"];
-        sessionDb?: SessionDb;
+        sessionDb?: SessionStore;
         tabSessionCache?: TabSessionCache;
     }) {
         this.#fetch = fetch;
@@ -149,7 +152,11 @@ export class SessionPersistence {
             });
         }
         try {
-            return await decryptSession(sessionDbDto, json.ClientKey);
+            return await decryptSession(
+                this.#sessionDb,
+                sessionDbDto,
+                json.ClientKey,
+            );
         } catch (error) {
             // Unusable here, so revoked, or it would stay signed in on the API
             await this.revokeSession(sessionDbDto.data.uid);
@@ -272,10 +279,10 @@ export class SessionPersistence {
                 trusted: data.trusted,
                 accessTypeMask: data.accessTypeMask,
                 source: data.source,
-                payload: await encryptKeyPassword(key, data.keyPassword),
-                ...(data.offlineKey && {
-                    offlineKey: await encryptOfflineKey(data.offlineKey, key),
-                }),
+                ...(await this.#sessionDb.encryptSecrets(key, {
+                    keyPassword: data.keyPassword,
+                    offlineKey: data.offlineKey,
+                })),
             },
             meta: {
                 persistedAt: now,
@@ -327,10 +334,10 @@ export class SessionPersistence {
             ...sessionDbDto,
             data: {
                 ...sessionDbDto.data,
-                offlineKey: await encryptOfflineKey(
-                    offlineKey,
+                ...(await this.#sessionDb.encryptSecrets(
                     await importClientKey(session.clientKey),
-                ),
+                    { keyPassword: session.keyPassword, offlineKey },
+                )),
             },
         });
         return { ...session, offlineKey };

@@ -3,7 +3,7 @@ import type {
     AuthorizeClient,
     SignOutSession,
 } from "../authorize/authorize-client.ts";
-import type { SessionDb } from "../session/session-db.ts";
+import type { SessionStore } from "../session/session-db.ts";
 import type {
     Session,
     SessionPersistence,
@@ -38,7 +38,7 @@ export type SignOutOptions =
 export class SessionClient {
     #sessionResolver: SessionResolver;
     #sessionPersistence: SessionPersistence;
-    #sessionDb: SessionDb;
+    #sessionDb: SessionStore;
     #authorizeClient: AuthorizeClient;
     #accountSessionsClient: AccountSessionsClient;
 
@@ -51,7 +51,7 @@ export class SessionClient {
     }: {
         sessionResolver: SessionResolver;
         sessionPersistence: SessionPersistence;
-        sessionDb: SessionDb;
+        sessionDb: SessionStore;
         authorizeClient: AuthorizeClient;
         accountSessionsClient: AccountSessionsClient;
     }) {

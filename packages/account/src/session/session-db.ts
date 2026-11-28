@@ -3,7 +3,16 @@ import {
     type SessionAccessTypeMask,
     selfAccessTypeMask,
 } from "./access-type.ts";
-import type { OfflineKeyDto } from "./offline-key.ts";
+import {
+    decryptKeyPassword,
+    encryptKeyPassword,
+} from "./key-password-crypto.ts";
+import {
+    type OfflineKey,
+    type OfflineKeyDto,
+    decryptOfflineKey,
+    encryptOfflineKey,
+} from "./offline-key.ts";
 import { SessionSource } from "./session-source.ts";
 
 interface DataDbDto {
@@ -49,34 +58,95 @@ const withDefaults = (dto: SessionDbDto): SessionDbDto => ({
     },
 });
 
-/** A user's session that left the DB */
+/** A user's session that left the store */
 type RemovedSessionListener = (session: {
     localId: number;
     userId: string;
 }) => void | Promise<void>;
 
-export class SessionDb {
-    #removedListeners = new Set<RemovedSessionListener>();
+/** A store's `onRemoved` listeners */
+class RemovedSessionListeners {
+    #listeners = new Set<RemovedSessionListener>();
 
-    /**
-     * Calls `listener` when a user's session leaves the DB, through this
-     * instance: deleted, or saved over by another user's session. Returns a
-     * function that stops it.
-     */
-    onRemoved(listener: RemovedSessionListener): () => void {
-        this.#removedListeners.add(listener);
+    add(listener: RemovedSessionListener): () => void {
+        this.#listeners.add(listener);
         return () => {
-            this.#removedListeners.delete(listener);
+            this.#listeners.delete(listener);
         };
     }
 
     /** Waits for the listeners, whose failures are theirs */
-    async #notifyRemoved({ data }: SessionDbDto) {
+    async notify({ data }: SessionDbDto) {
         await Promise.allSettled(
-            [...this.#removedListeners].map(async (listener) => {
+            [...this.#listeners].map(async (listener) => {
                 await listener({ localId: data.localId, userId: data.userId });
             }),
         );
+    }
+}
+
+/** What a saved session keeps encrypted with its client key */
+export interface SessionSecrets {
+    keyPassword: string;
+    offlineKey?: OfflineKey;
+}
+
+/**
+ * Where sessions are saved, and how their secrets are encrypted there:
+ * {@link SessionDb} by default
+ */
+export interface SessionStore {
+    getAll(): Promise<SessionDbDto[]>;
+    get(localId: number): Promise<SessionDbDto | undefined>;
+    save(dto: SessionDbDto): Promise<void>;
+    delete(dto: SessionDbDto): Promise<void>;
+    /** The saved sessions, the last used first */
+    getAllByLastUse(): Promise<SessionDbDto[]>;
+    /** Marks the session as used at `date`, if it's still saved */
+    setLastUsed(localId: number, date: number): Promise<void>;
+    /**
+     * Calls `listener` when a user's session leaves the store, through this
+     * instance: deleted, or saved over by another user's session. Returns a
+     * function that stops it.
+     */
+    onRemoved(listener: RemovedSessionListener): () => void;
+    /** `secrets` as this store keeps them, encrypted with the client key */
+    encryptSecrets(
+        key: CryptoKey,
+        secrets: SessionSecrets,
+    ): Promise<Pick<DataDbDto, "payload" | "offlineKey">>;
+    decryptSecrets(key: CryptoKey, data: DataDbDto): Promise<SessionSecrets>;
+}
+
+export class SessionDb implements SessionStore {
+    #removedListeners = new RemovedSessionListeners();
+
+    onRemoved(listener: RemovedSessionListener): () => void {
+        return this.#removedListeners.add(listener);
+    }
+
+    async encryptSecrets(
+        key: CryptoKey,
+        { keyPassword, offlineKey }: SessionSecrets,
+    ): Promise<Pick<DataDbDto, "payload" | "offlineKey">> {
+        return {
+            payload: await encryptKeyPassword(key, keyPassword),
+            ...(offlineKey && {
+                offlineKey: await encryptOfflineKey(offlineKey, key),
+            }),
+        };
+    }
+
+    async decryptSecrets(
+        key: CryptoKey,
+        data: DataDbDto,
+    ): Promise<SessionSecrets> {
+        return {
+            keyPassword: await decryptKeyPassword(key, data.payload),
+            ...(data.offlineKey && {
+                offlineKey: await decryptOfflineKey(data.offlineKey, key),
+            }),
+        };
     }
 
     /**
@@ -122,16 +192,15 @@ export class SessionDb {
             return replaced;
         });
         if (replaced && replaced.data.userId !== dto.data.userId) {
-            await this.#notifyRemoved(replaced);
+            await this.#removedListeners.notify(replaced);
         }
     }
 
     async delete(dto: SessionDbDto) {
         await this.#use((db) => db.delete("sessions", `${dto.data.localId}`));
-        await this.#notifyRemoved(dto);
+        await this.#removedListeners.notify(dto);
     }
 
-    /** The saved sessions, the last used first */
     getAllByLastUse(): Promise<SessionDbDto[]> {
         return this.#use(async (db) =>
             (await db.getAllFromIndex("sessions", "by-used-at"))
@@ -140,7 +209,6 @@ export class SessionDb {
         );
     }
 
-    /** Marks the session as used at `date`, if it's still saved */
     setLastUsed(localId: number, date: number) {
         return this.#use(async (db) => {
             const tx = db.transaction("sessions", "readwrite");

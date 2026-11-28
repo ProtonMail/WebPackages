@@ -1,7 +1,6 @@
 import { importClientKey } from "./client-key.ts";
-import { decryptKeyPassword } from "./key-password-crypto.ts";
-import { decryptOfflineKey, type OfflineKey } from "./offline-key.ts";
-import type { SessionDbDto } from "./session-db.ts";
+import type { OfflineKey } from "./offline-key.ts";
+import type { SessionDbDto, SessionStore } from "./session-db.ts";
 import type { Session } from "./session-persistence.ts";
 
 export const toSession = (
@@ -22,18 +21,15 @@ export const toSession = (
     ...(offlineKey && { offlineKey }),
 });
 
-/** The session in `sessionDbDto`, decrypted with its client key */
+/** The session `sessionStore` saved as `sessionDbDto`, decrypted with its client key */
 export const decryptSession = async (
+    sessionStore: SessionStore,
     sessionDbDto: SessionDbDto,
     clientKey: string,
 ): Promise<Session> => {
-    const key = await importClientKey(clientKey);
-    const keyPassword = await decryptKeyPassword(
-        key,
-        sessionDbDto.data.payload,
+    const { keyPassword, offlineKey } = await sessionStore.decryptSecrets(
+        await importClientKey(clientKey),
+        sessionDbDto.data,
     );
-    const offlineKey =
-        sessionDbDto.data.offlineKey &&
-        (await decryptOfflineKey(sessionDbDto.data.offlineKey, key));
     return toSession(sessionDbDto, keyPassword, clientKey, offlineKey);
 };

@@ -459,11 +459,11 @@ export declare class SessionPersistence {
     #private;
     constructor({
         fetch,
-        sessionDb,
+        sessionStore,
         tabSessionCache,
     }: {
         fetch: ProtonFetch["fetch"];
-        sessionDb?: SessionStore;
+        sessionStore?: SessionStore;
         tabSessionCache?: TabSessionCache;
     });
     /**
@@ -700,11 +700,11 @@ export declare class AccountSessionsClient {
     constructor({
         fetch,
         accountSessionsCookie,
-        sessionDb,
+        sessionStore,
     }: {
         fetch: ProtonFetch["fetch"];
         accountSessionsCookie: AccountSessionsCookie;
-        sessionDb?: SessionStore;
+        sessionStore?: SessionStore;
     });
     /**
      * The signed-in sessions this app knows, e.g. for an account switcher,
@@ -855,13 +855,13 @@ export declare class SessionClient {
     constructor({
         sessionResolver,
         sessionPersistence,
-        sessionDb,
+        sessionStore,
         authorizeClient,
         accountSessionsClient,
     }: {
         sessionResolver: SessionResolver;
         sessionPersistence: SessionPersistence;
-        sessionDb: SessionStore;
+        sessionStore: SessionStore;
         authorizeClient: AuthorizeClient;
         accountSessionsClient: AccountSessionsClient;
     });

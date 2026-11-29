@@ -69,16 +69,16 @@ async function setupClient(opts: {
     stored?: number[];
     fetch: ReturnType<typeof makeFetch>;
 }) {
-    const sessionDb = new SessionDb();
+    const sessionStore = new SessionDb();
     for (const id of opts.db) {
-        await sessionDb.save(makeDbDto(id));
+        await sessionStore.save(makeDbDto(id));
     }
     const client = new AccountSessionsClient({
         fetch: opts.fetch as unknown as typeof window.fetch,
         accountSessionsCookie: makeCookie(opts.stored),
-        sessionDb,
+        sessionStore,
     });
-    return { client, sessionDb };
+    return { client, sessionStore };
 }
 
 beforeEach(() => {
@@ -184,7 +184,7 @@ describe("list caching", () => {
 
     it("hits the network again when local sessions change", async () => {
         const fetch = makeFetch({ network: [1, 2, 3] });
-        const { client, sessionDb } = await setupClient({
+        const { client, sessionStore } = await setupClient({
             db: [1, 2],
             stored: [1, 2],
             fetch,
@@ -194,7 +194,7 @@ describe("list caching", () => {
         expect(getLocalIds(first)).toEqual([1, 2]);
 
         // A new local session appears, so the cache key no longer matches.
-        await sessionDb.save(makeDbDto(3));
+        await sessionStore.save(makeDbDto(3));
         const second = await client.list();
 
         expect(listCallCount(fetch)).toBe(2);
@@ -279,7 +279,7 @@ describe("list cleanup of inactive sessions", () => {
             network: [1],
             keyStatusByUid: { "uid-2": 401, "uid-3": 200 },
         });
-        const { client, sessionDb } = await setupClient({
+        const { client, sessionStore } = await setupClient({
             db: [1, 2, 3],
             stored: [1, 2, 3],
             fetch,
@@ -292,9 +292,9 @@ describe("list cleanup of inactive sessions", () => {
 
         // Session 2 was rejected with 401 -> removed. Session 3 answered 200 and
         // session 1 is still active -> both kept.
-        expect(await sessionDb.get(2)).toBeUndefined();
-        expect(await sessionDb.get(3)).toBeDefined();
-        expect(await sessionDb.get(1)).toBeDefined();
+        expect(await sessionStore.get(2)).toBeUndefined();
+        expect(await sessionStore.get(3)).toBeDefined();
+        expect(await sessionStore.get(1)).toBeDefined();
         expect(keyUids).toContain("uid-2");
         expect(keyUids).toContain("uid-3");
         // In the background, so under the default policy
@@ -307,7 +307,7 @@ describe("list cleanup of inactive sessions", () => {
 
     it("does not touch DB sessions that are still active on the network", async () => {
         const { fetch, keyUids } = makeCleanupFetch({ network: [1, 2] });
-        const { client, sessionDb } = await setupClient({
+        const { client, sessionStore } = await setupClient({
             db: [1, 2],
             stored: [1, 2],
             fetch,
@@ -315,8 +315,8 @@ describe("list cleanup of inactive sessions", () => {
 
         await client.list();
 
-        expect(await sessionDb.get(1)).toBeDefined();
-        expect(await sessionDb.get(2)).toBeDefined();
+        expect(await sessionStore.get(1)).toBeDefined();
+        expect(await sessionStore.get(2)).toBeDefined();
         // Nothing was missing, so cleanup makes no key requests.
         expect(keyUids).toHaveLength(0);
     });
@@ -325,13 +325,13 @@ describe("list cleanup of inactive sessions", () => {
 describe("listSaved", () => {
     it("lists the saved sessions without their secrets, the last used first, without the API", async () => {
         const fetch = makeFetch({ network: [1, 2] });
-        const sessionDb = new SessionDb();
-        await sessionDb.save(makeDbDto(1, 1000, 100));
-        await sessionDb.save(makeDbDto(2, 2000, 200));
+        const sessionStore = new SessionDb();
+        await sessionStore.save(makeDbDto(1, 1000, 100));
+        await sessionStore.save(makeDbDto(2, 2000, 200));
         const client = new AccountSessionsClient({
             fetch: fetch as unknown as typeof window.fetch,
             accountSessionsCookie: makeCookie(),
-            sessionDb,
+            sessionStore,
         });
 
         expect(await client.listSaved()).toEqual(
@@ -373,27 +373,27 @@ describe("checkSaved", () => {
         });
 
     const setup = async (fetch: ReturnType<typeof makeKeyFetch>) => {
-        const sessionDb = new SessionDb();
+        const sessionStore = new SessionDb();
         for (const localId of [1, 2, 3]) {
-            await sessionDb.save(makeDbDto(localId, localId * 1000));
+            await sessionStore.save(makeDbDto(localId, localId * 1000));
         }
         const client = new AccountSessionsClient({
             fetch: fetch as unknown as typeof window.fetch,
             accountSessionsCookie: makeCookie(),
-            sessionDb,
+            sessionStore,
         });
-        return { client, sessionDb };
+        return { client, sessionStore };
     };
 
     it("forgets the sessions the API refuses, keeps the ones it doesn't answer about, and lists the rest", async () => {
         const fetch = makeKeyFetch({ refused: ["uid-2"], offline: ["uid-1"] });
-        const { client, sessionDb } = await setup(fetch);
+        const { client, sessionStore } = await setup(fetch);
 
         const kept = await client.checkSaved();
 
         expect(kept.map(({ localId }) => localId)).toEqual([3, 1]);
         expect(
-            (await sessionDb.getAll())
+            (await sessionStore.getAll())
                 .map(({ data }) => data.localId)
                 .sort((a, b) => a - b),
         ).toEqual([1, 3]);
@@ -406,28 +406,28 @@ describe("checkSaved", () => {
     });
 
     it("keeps a session saved at the local id of a refused one since", async () => {
-        const sessionDb = new SessionDb();
+        const sessionStore = new SessionDb();
         const fetch = makeKeyFetch({
             refused: ["uid-2"],
             // e.g. another tab saves a new session there meanwhile
             onRequest: async (uid) => {
                 if (uid === "uid-2") {
-                    await sessionDb.save({
+                    await sessionStore.save({
                         ...makeDbDto(2),
                         data: { ...makeDbDto(2).data, uid: "new-uid" },
                     });
                 }
             },
         });
-        await sessionDb.save(makeDbDto(2));
+        await sessionStore.save(makeDbDto(2));
         const client = new AccountSessionsClient({
             fetch: fetch as unknown as typeof window.fetch,
             accountSessionsCookie: makeCookie(),
-            sessionDb,
+            sessionStore,
         });
 
         expect(await client.checkSaved()).toEqual([]);
-        expect((await sessionDb.get(2))?.data.uid).toBe("new-uid");
+        expect((await sessionStore.get(2))?.data.uid).toBe("new-uid");
     });
 });
 

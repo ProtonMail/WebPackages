@@ -53,7 +53,7 @@ interface LocalSessionsResponseDto {
 export class AccountSessionsClient {
     #fetch: ProtonFetch["fetch"];
     #accountSessionsCookie: AccountSessionsCookie;
-    #sessionDb: SessionStore;
+    #sessionStore: SessionStore;
     // Without local sessions there's nothing to ask the API for
     #cache: { localIds: string; sessions: LocalSessionDto[] } = {
         localIds: "",
@@ -63,15 +63,15 @@ export class AccountSessionsClient {
     constructor({
         fetch,
         accountSessionsCookie,
-        sessionDb = new SessionDb(),
+        sessionStore = new SessionDb(),
     }: {
         fetch: ProtonFetch["fetch"];
         accountSessionsCookie: AccountSessionsCookie;
-        sessionDb?: SessionStore;
+        sessionStore?: SessionStore;
     }) {
         this.#fetch = fetch;
         this.#accountSessionsCookie = accountSessionsCookie;
-        this.#sessionDb = sessionDb;
+        this.#sessionStore = sessionStore;
     }
 
     /**
@@ -80,9 +80,9 @@ export class AccountSessionsClient {
      * cookie. Asks the API again only once those change.
      */
     async list(): Promise<LocalSessionDto[]> {
-        const dbSessions = await this.#sessionDb.getAll();
+        const savedSessions = await this.#sessionStore.getAll();
         const localIds = new Set([
-            ...dbSessions.map(({ data }) => data.localId),
+            ...savedSessions.map(({ data }) => data.localId),
             ...(this.#accountSessionsCookie.listLocalIds() ?? []),
         ]);
         const localIdsKey = [...localIds].sort((a, b) => a - b).join();
@@ -101,7 +101,9 @@ export class AccountSessionsClient {
 
         const activeLocalIds = new Set(sessions.map(({ LocalID }) => LocalID));
         this.#forgetRevokedSessions(
-            dbSessions.filter(({ data }) => !activeLocalIds.has(data.localId)),
+            savedSessions.filter(
+                ({ data }) => !activeLocalIds.has(data.localId),
+            ),
         ).catch(() => {});
 
         return sessions;
@@ -113,7 +115,7 @@ export class AccountSessionsClient {
      * longer be accepted, which `list` finds out.
      */
     async listSaved(): Promise<SavedSession[]> {
-        return (await this.#sessionDb.getAllByLastUse()).map(toSavedSession);
+        return (await this.#sessionStore.getAllByLastUse()).map(toSavedSession);
     }
 
     /**
@@ -125,7 +127,7 @@ export class AccountSessionsClient {
         if (this.#accountSessionsCookie.listLocalIds()?.length) {
             return true;
         }
-        return (await this.#sessionDb.getAll()).length > 0;
+        return (await this.#sessionStore.getAll()).length > 0;
     }
 
     /**
@@ -136,7 +138,7 @@ export class AccountSessionsClient {
      */
     async checkSaved(): Promise<SavedSession[]> {
         const kept: SavedSession[] = [];
-        for (const sessionDbDto of await this.#sessionDb.getAllByLastUse()) {
+        for (const sessionDbDto of await this.#sessionStore.getAllByLastUse()) {
             if (await this.#forgetIfRevoked(sessionDbDto)) {
                 kept.push(toSavedSession(sessionDbDto));
             }
@@ -146,9 +148,9 @@ export class AccountSessionsClient {
         return kept;
     }
 
-    async #forgetRevokedSessions(missingDbSessions: SessionDbDto[]) {
-        for (const missingDbSession of missingDbSessions) {
-            await this.#forgetIfRevoked(missingDbSession);
+    async #forgetRevokedSessions(missingSessions: SessionDbDto[]) {
+        for (const missingSession of missingSessions) {
+            await this.#forgetIfRevoked(missingSession);
             // A little bit of a timeout to make it safer with race conditions and avoid spamming the API
             await wait(2_000);
         }
@@ -166,9 +168,11 @@ export class AccountSessionsClient {
         if (response?.status !== 401) {
             return true;
         }
-        const saved = await this.#sessionDb.get(sessionDbDto.data.localId);
+        const saved = await this.#sessionStore.get(sessionDbDto.data.localId);
         if (saved?.data.uid === sessionDbDto.data.uid) {
-            await this.#sessionDb.delete(saved, "unauthorized").catch(() => {});
+            await this.#sessionStore
+                .delete(saved, "unauthorized")
+                .catch(() => {});
         }
         return false;
     }

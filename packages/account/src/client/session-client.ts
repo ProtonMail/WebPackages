@@ -46,26 +46,26 @@ export type SignOutOptions<T = null> =
 export class SessionClient {
     #sessionResolver: SessionResolver;
     #sessionPersistence: SessionPersistence;
-    #sessionDb: SessionStore;
+    #sessionStore: SessionStore;
     #authorizeClient: AuthorizeClient;
     #accountSessionsClient: AccountSessionsClient;
 
     constructor({
         sessionResolver,
         sessionPersistence,
-        sessionDb,
+        sessionStore,
         authorizeClient,
         accountSessionsClient,
     }: {
         sessionResolver: SessionResolver;
         sessionPersistence: SessionPersistence;
-        sessionDb: SessionStore;
+        sessionStore: SessionStore;
         authorizeClient: AuthorizeClient;
         accountSessionsClient: AccountSessionsClient;
     }) {
         this.#sessionResolver = sessionResolver;
         this.#sessionPersistence = sessionPersistence;
-        this.#sessionDb = sessionDb;
+        this.#sessionStore = sessionStore;
         this.#authorizeClient = authorizeClient;
         this.#accountSessionsClient = accountSessionsClient;
     }
@@ -151,7 +151,7 @@ export class SessionClient {
         accessTypeMask: SessionAccessTypeMask;
         sources?: SessionSource[];
     }): Promise<Session | undefined> {
-        const saved = (await this.#sessionDb.getAllByLastUse()).filter(
+        const saved = (await this.#sessionStore.getAllByLastUse()).filter(
             ({ data }) =>
                 data.userId === userId &&
                 data.accessTypeMask === accessTypeMask &&
@@ -198,7 +198,7 @@ export class SessionClient {
         type: T,
         listener: SessionListener<SessionEvents[T]>,
     ): () => void {
-        return this.#sessionDb.on(type, listener);
+        return this.#sessionStore.on(type, listener);
     }
 
     /**

@@ -47,12 +47,12 @@ export class AccountClient {
          */
         legacyStorage?: boolean;
     }) {
-        const sessionDb = legacyStorage
+        const sessionStore = legacyStorage
             ? new LegacySessionStore()
             : new SessionDb();
         const sessionPersistence = new SessionPersistence({
             fetch,
-            sessionDb,
+            sessionStore,
             tabSessionCache: new TabSessionCache(),
         });
         const authorizeClient = new AuthorizeClient({
@@ -68,7 +68,7 @@ export class AccountClient {
 
         this.accounts = new AccountSessionsClient({
             fetch,
-            sessionDb,
+            sessionStore,
             accountSessionsCookie,
         });
         this.session = new SessionClient({
@@ -79,7 +79,7 @@ export class AccountClient {
                 fallback: legacyStorage ? "last-used" : "saved-sessions",
             }),
             sessionPersistence,
-            sessionDb,
+            sessionStore,
             authorizeClient,
             accountSessionsClient: this.accounts,
         });

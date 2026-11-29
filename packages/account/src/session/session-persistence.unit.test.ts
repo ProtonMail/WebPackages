@@ -55,17 +55,17 @@ function jsonResponse(status: number, body?: unknown): Promise<Response> {
 }
 
 function setup(fetchImpl?: (request: Request) => Promise<Response>) {
-    const sessionDb = new SessionDb();
+    const sessionStore = new SessionDb();
     const tabSessionCache = new TabSessionCache(makeMemStore());
     const fetch = vi.fn<
         (request: Request, init?: unknown) => Promise<Response>
     >(fetchImpl ?? (() => jsonResponse(200)));
     const persistence = new SessionPersistence({
         fetch: fetch as unknown as typeof window.fetch,
-        sessionDb,
+        sessionStore,
         tabSessionCache,
     });
-    return { persistence, sessionDb, tabSessionCache, fetch };
+    return { persistence, sessionStore, tabSessionCache, fetch };
 }
 
 beforeEach(() => {
@@ -108,10 +108,10 @@ const makeSamlDbDto = (localId: number) => ({
 
 describe("restoreSession from the API", () => {
     it("unlocks the saved session with the API's client key", async () => {
-        const { persistence, sessionDb, fetch } = setup(() =>
+        const { persistence, sessionStore, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        await sessionDb.save(makeSamlDbDto(1));
+        await sessionStore.save(makeSamlDbDto(1));
 
         expect(await persistence.restoreSession(1)).toEqual({
             localId: 1,
@@ -135,10 +135,10 @@ describe("restoreSession from the API", () => {
     });
 
     it("deletes the session and throws SessionExpired on 401", async () => {
-        const { persistence, sessionDb } = setup(() => jsonResponse(401));
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore } = setup(() => jsonResponse(401));
+        await sessionStore.save(makeDbDto(1));
         const removed = vi.fn();
-        sessionDb.on("removed", removed);
+        sessionStore.on("removed", removed);
 
         const error = await captureRejection(persistence.restoreSession(1));
         expect(removed).toHaveBeenCalledExactlyOnceWith(
@@ -149,12 +149,14 @@ describe("restoreSession from the API", () => {
             SessionErrorCode.SessionExpired,
         );
         expect((error as SessionError).localId).toBe(1);
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
     });
 
     it("throws a Network error on a non-200 response", async () => {
-        const { persistence, sessionDb } = setup(() => jsonResponse(500, {}));
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore } = setup(() =>
+            jsonResponse(500, {}),
+        );
+        await sessionStore.save(makeDbDto(1));
 
         const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionError);
@@ -163,8 +165,10 @@ describe("restoreSession from the API", () => {
 
     it("throws a Network error without a response, e.g. offline, and keeps the session", async () => {
         const offline = new TypeError("Failed to fetch");
-        const { persistence, sessionDb } = setup(() => Promise.reject(offline));
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore } = setup(() =>
+            Promise.reject(offline),
+        );
+        await sessionStore.save(makeDbDto(1));
 
         const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionError);
@@ -174,12 +178,14 @@ describe("restoreSession from the API", () => {
             status: 0,
             cause: offline,
         });
-        expect(await sessionDb.get(1)).toBeDefined();
+        expect(await sessionStore.get(1)).toBeDefined();
     });
 
     it("throws a Network error when the ClientKey is missing", async () => {
-        const { persistence, sessionDb } = setup(() => jsonResponse(200, {}));
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore } = setup(() =>
+            jsonResponse(200, {}),
+        );
+        await sessionStore.save(makeDbDto(1));
 
         const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionError);
@@ -187,20 +193,20 @@ describe("restoreSession from the API", () => {
     });
 
     it("revokes and deletes the session, and throws Decryption, when decryption fails", async () => {
-        const { persistence, sessionDb, fetch } = setup(() =>
+        const { persistence, sessionStore, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
         vi.mocked(decryptKeyPassword).mockRejectedValueOnce(
             new Error("bad key"),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionStore.save(makeDbDto(1));
 
         const error = await captureRejection(persistence.restoreSession(1));
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(SessionErrorCode.Decryption);
         expect((error as SessionError).localId).toBe(1);
         expect((error as SessionError).cause).toEqual(new Error("bad key"));
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
         const revoke = fetch.mock.calls[1]?.[0];
         expect(revoke?.method).toBe("DELETE");
         expect(revoke?.url).toBe("/core/v4/auth?Child=1");
@@ -210,10 +216,10 @@ describe("restoreSession from the API", () => {
 
 describe("checkSession", () => {
     it("returns the stored session the API still accepts", async () => {
-        const { persistence, sessionDb, fetch } = setup(() =>
+        const { persistence, sessionStore, fetch } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionStore.save(makeDbDto(1));
 
         const result = await persistence.checkSession(1);
 
@@ -232,10 +238,10 @@ describe("checkSession", () => {
     it.each([401, 500])(
         "returns undefined when the API answers %i",
         async (status) => {
-            const { persistence, sessionDb } = setup(() =>
+            const { persistence, sessionStore } = setup(() =>
                 jsonResponse(status, {}),
             );
-            await sessionDb.save(makeDbDto(1));
+            await sessionStore.save(makeDbDto(1));
 
             expect(await persistence.checkSession(1)).toBeUndefined();
         },
@@ -247,7 +253,7 @@ describe("listSavedLocalIds", () => {
     const setupSessions = async () => {
         const result = setup();
         const save = (localId: number, usedAt: number) =>
-            result.sessionDb.save(makeDbDto(localId, usedAt));
+            result.sessionStore.save(makeDbDto(localId, usedAt));
         await save(1, 2000);
         await save(2, 3000);
         await save(3, 1000);
@@ -305,8 +311,8 @@ describe("saveSession", () => {
     };
 
     it("persists the session to the DB and memory on success", async () => {
-        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
-            jsonResponse(200, {}),
+        const { persistence, sessionStore, tabSessionCache, fetch } = setup(
+            () => jsonResponse(200, {}),
         );
 
         const result = await persistence.saveSession(params);
@@ -314,7 +320,7 @@ describe("saveSession", () => {
         expect(result.keyPassword).toBe("the-key-password");
         expect(result.clientKey).toBe("serialized-client-key");
         expect(result.source).toBe(SessionSource.Saml);
-        expect((await sessionDb.get(1))?.data).toMatchObject({
+        expect((await sessionStore.get(1))?.data).toMatchObject({
             accessTypeMask: 1,
             source: SessionSource.Saml,
         });
@@ -336,10 +342,10 @@ describe("saveSession", () => {
             );
 
         it("revokes the session it replaces, once the new one is saved", async () => {
-            const { persistence, sessionDb, fetch } = setup(() =>
+            const { persistence, sessionStore, fetch } = setup(() =>
                 jsonResponse(200, {}),
             );
-            await sessionDb.save(makeDbDto(1));
+            await sessionStore.save(makeDbDto(1));
 
             await persistence.saveSession({ ...params, uid: "new-uid" });
 
@@ -347,14 +353,14 @@ describe("saveSession", () => {
                 "put /auth/v4/sessions/local/key new-uid",
                 "DELETE /core/v4/auth?Child=1 uid-1",
             ]);
-            expect((await sessionDb.get(1))?.data.uid).toBe("new-uid");
+            expect((await sessionStore.get(1))?.data.uid).toBe("new-uid");
         });
 
         it("doesn't revoke the session it saves again", async () => {
-            const { persistence, sessionDb, fetch } = setup(() =>
+            const { persistence, sessionStore, fetch } = setup(() =>
                 jsonResponse(200, {}),
             );
-            await sessionDb.save(makeDbDto(1));
+            await sessionStore.save(makeDbDto(1));
 
             await persistence.saveSession(params);
 
@@ -364,10 +370,10 @@ describe("saveSession", () => {
         });
 
         it("keeps the saved session when the new one can't be saved", async () => {
-            const { persistence, sessionDb, fetch } = setup(() =>
+            const { persistence, sessionStore, fetch } = setup(() =>
                 jsonResponse(500, {}),
             );
-            await sessionDb.save(makeDbDto(1));
+            await sessionStore.save(makeDbDto(1));
 
             await expect(
                 persistence.saveSession({ ...params, uid: "new-uid" }),
@@ -376,16 +382,18 @@ describe("saveSession", () => {
             expect(getRequests(fetch)).toEqual([
                 "put /auth/v4/sessions/local/key new-uid",
             ]);
-            expect((await sessionDb.get(1))?.data.uid).toBe("uid-1");
+            expect((await sessionStore.get(1))?.data.uid).toBe("uid-1");
         });
     });
 
     it("persists the access type with the session", async () => {
-        const { persistence, sessionDb } = setup(() => jsonResponse(200, {}));
+        const { persistence, sessionStore } = setup(() =>
+            jsonResponse(200, {}),
+        );
 
         await persistence.saveSession(params);
 
-        expect((await sessionDb.get(1))?.data.accessTypeMask).toBe(1);
+        expect((await sessionStore.get(1))?.data.accessTypeMask).toBe(1);
     });
 
     it("throws a Network error when the request rejects", async () => {
@@ -422,8 +430,8 @@ describe("saveSession", () => {
 
 describe("restoreSession", () => {
     it("returns the memory session without hitting the network", async () => {
-        const { persistence, sessionDb, tabSessionCache, fetch } = setup();
-        await sessionDb.save(makeSamlDbDto(1));
+        const { persistence, sessionStore, tabSessionCache, fetch } = setup();
+        await sessionStore.save(makeSamlDbDto(1));
         await tabSessionCache.save({
             localId: 1,
             clientKey: "ck",
@@ -444,10 +452,10 @@ describe("restoreSession", () => {
     });
 
     it("asks the API for the client key when the tab's no longer decrypts the session, e.g. another tab saved it again", async () => {
-        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
-            jsonResponse(200, { ClientKey: "network-client-key" }),
+        const { persistence, sessionStore, tabSessionCache, fetch } = setup(
+            () => jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        await sessionDb.save(makeSamlDbDto(1));
+        await sessionStore.save(makeSamlDbDto(1));
         await tabSessionCache.save({ localId: 1, clientKey: "ck" });
         vi.mocked(decryptKeyPassword).mockRejectedValueOnce(
             new Error("OperationError"),
@@ -480,10 +488,10 @@ describe("restoreSession", () => {
     });
 
     it("falls back to storage for a known localId and caches it in memory", async () => {
-        const { persistence, sessionDb, tabSessionCache } = setup(() =>
+        const { persistence, sessionStore, tabSessionCache } = setup(() =>
             jsonResponse(200, { ClientKey: "network-client-key" }),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionStore.save(makeDbDto(1));
 
         const result = await persistence.restoreSession(1);
 
@@ -512,17 +520,17 @@ describe("removeSession", () => {
     });
 
     it("clears local state, revokes the session and returns its user id", async () => {
-        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
-            jsonResponse(200),
+        const { persistence, sessionStore, tabSessionCache, fetch } = setup(
+            () => jsonResponse(200),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionStore.save(makeDbDto(1));
         await tabSessionCache.save({
             localId: 1,
             clientKey: "ck",
         });
 
         expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
         expect(await tabSessionCache.get(1)).toBeUndefined();
         const request = fetch.mock.calls[0]?.[0];
         expect(request?.method).toBe("DELETE");
@@ -533,8 +541,8 @@ describe("removeSession", () => {
     });
 
     it("clears local state without a network call without revoking, and returns the user id", async () => {
-        const { persistence, sessionDb, tabSessionCache, fetch } = setup();
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore, tabSessionCache, fetch } = setup();
+        await sessionStore.save(makeDbDto(1));
         await tabSessionCache.save({
             localId: 1,
             clientKey: "ck",
@@ -543,30 +551,30 @@ describe("removeSession", () => {
         expect(await persistence.removeSession(1, "unauthorized")).toBe(
             "user-1",
         );
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
         expect(await tabSessionCache.get(1)).toBeUndefined();
         expect(fetch).not.toHaveBeenCalled();
     });
 
     it("returns the user id on a non-200 revoke response once local state is removed", async () => {
-        const { persistence, sessionDb } = setup(() => jsonResponse(500));
-        await sessionDb.save(makeDbDto(1));
+        const { persistence, sessionStore } = setup(() => jsonResponse(500));
+        await sessionStore.save(makeDbDto(1));
 
         // The server revocation is best-effort; the session is already gone
         // locally, which is what consumers care about.
         expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
     });
 
     it("returns the user id even when the revoke request throws", async () => {
-        const { persistence, sessionDb } = setup(() =>
+        const { persistence, sessionStore } = setup(() =>
             Promise.reject(new Error("offline")),
         );
-        await sessionDb.save(makeDbDto(1));
+        await sessionStore.save(makeDbDto(1));
 
         // A network failure on the best-effort revocation must not report the
         // sign-out as failed once local teardown has completed.
         expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
-        expect(await sessionDb.get(1)).toBeUndefined();
+        expect(await sessionStore.get(1)).toBeUndefined();
     });
 });

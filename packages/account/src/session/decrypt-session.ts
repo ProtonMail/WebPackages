@@ -4,7 +4,7 @@ import type { SessionDbDto, SessionStore } from "./session-store.ts";
 import type { Session } from "./session-persistence.ts";
 
 export const toSession = (
-    { data }: SessionDbDto,
+    { data, meta }: SessionDbDto,
     keyPassword: string,
     clientKey: string,
     offlineKey: OfflineKey | undefined,
@@ -18,6 +18,7 @@ export const toSession = (
     source: data.source,
     keyPassword,
     clientKey,
+    persistedAt: meta.persistedAt,
     ...(offlineKey && { offlineKey }),
 });
 

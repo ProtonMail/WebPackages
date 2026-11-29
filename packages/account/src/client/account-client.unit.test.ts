@@ -767,7 +767,10 @@ describe("AccountClient.session.updateKeyPassword", () => {
             keyPassword: "new-key-password",
             offlineKey: newOfflineKey,
             clientKey: updated.clientKey,
+            persistedAt: updated.persistedAt,
         });
+        // Saved again
+        expect(updated.persistedAt).toBeGreaterThanOrEqual(session.persistedAt);
         // The old client key encrypts the old key password
         expect(updated.clientKey).not.toBe(session.clientKey);
         // This tab, from its own copy
@@ -878,9 +881,19 @@ describe("AccountClient.session.save and findSaved", () => {
     };
 
     it("saves a session the app got itself, which session.get returns at its local id", async () => {
-        const { api, saved } = await saveMember();
+        const { api, accountClient, saved } = await saveMember();
 
-        expect(saved).toEqual({ ...member, clientKey: saved.clientKey });
+        expect(saved).toEqual({
+            ...member,
+            clientKey: saved.clientKey,
+            persistedAt: saved.persistedAt,
+        });
+        // When it was saved, as the saved sessions list it
+        expect(
+            (await accountClient.accounts.listSaved()).find(
+                ({ localId }) => localId === 7,
+            )?.persistedAt,
+        ).toBe(saved.persistedAt);
         newTab();
         const result = await makeApiClient(api.fetch).session.get({
             url: u7,

@@ -41,6 +41,8 @@ export interface SaveSessionParams {
 export interface Session extends SaveSessionParams {
     /** This session's key on the API, which encrypts its key password here */
     clientKey: string;
+    /** When it was saved here, in milliseconds since the epoch */
+    persistedAt: number;
 }
 
 export const SessionErrorCode = {
@@ -299,9 +301,13 @@ export class SessionPersistence {
                 json,
             });
         }
-        const sessionDto: Session = { ...data, clientKey: serializedData };
-        const replaced = await this.#sessionDb.get(data.localId);
         const now = Date.now();
+        const sessionDto: Session = {
+            ...data,
+            clientKey: serializedData,
+            persistedAt: now,
+        };
+        const replaced = await this.#sessionDb.get(data.localId);
         const sessionDbDto: SessionDbDto = {
             data: {
                 localId: data.localId,

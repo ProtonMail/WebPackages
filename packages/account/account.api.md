@@ -426,6 +426,8 @@ export interface SaveSessionParams {
 export interface Session extends SaveSessionParams {
     /** This session's key on the API, which encrypts its key password here */
     clientKey: string;
+    /** When it was saved here, in milliseconds since the epoch */
+    persistedAt: number;
 }
 export declare const SessionErrorCode: {
     readonly Network: 0;

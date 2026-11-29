@@ -123,6 +123,7 @@ describe("restoreSession from the API", () => {
             source: SessionSource.Saml,
             keyPassword: "decrypted-key-password",
             clientKey: "network-client-key",
+            persistedAt: 500,
         });
         // The uid is forwarded to the key endpoint.
         const request = fetch.mock.calls[0]?.[0];

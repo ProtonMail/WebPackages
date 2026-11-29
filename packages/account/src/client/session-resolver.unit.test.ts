@@ -54,6 +54,7 @@ function makeSessionDto(localId = 1): Session {
         source: 0,
         keyPassword: "kp",
         clientKey: "ck",
+        persistedAt: 1000,
     };
 }
 

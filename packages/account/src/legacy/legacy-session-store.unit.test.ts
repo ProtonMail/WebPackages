@@ -245,16 +245,18 @@ describe("LegacySessionStore", () => {
         const { storage, items } = makeStorage();
         const store = new LegacySessionStore({ storage });
         const listener = vi.fn();
-        store.onRemoved(listener);
+        store.on("removed", listener);
         const dto = await makeDto(store, 4);
         await store.save(dto);
 
-        await store.delete(dto);
+        await store.delete(dto, "signOut");
 
         expect([...items.keys()]).toEqual([]);
         expect(listener).toHaveBeenCalledExactlyOnceWith({
             localId: 4,
             userId: "user-4",
+            uid: "uid-4",
+            reason: "signOut",
         });
     });
 
@@ -263,7 +265,7 @@ describe("LegacySessionStore", () => {
             storage: makeStorage().storage,
         });
         const listener = vi.fn();
-        store.onRemoved(listener);
+        store.on("removed", listener);
         await store.save(await makeDto(store, 4));
 
         await store.save(await makeDto(store, 4));
@@ -273,6 +275,25 @@ describe("LegacySessionStore", () => {
         expect(listener).toHaveBeenCalledExactlyOnceWith({
             localId: 4,
             userId: "user-4",
+            uid: "uid-4",
+            reason: "replaced",
+        });
+    });
+
+    it("tells the listeners when a session is saved", async () => {
+        const store = new LegacySessionStore({
+            storage: makeStorage().storage,
+        });
+        const listener = vi.fn();
+        store.on("saved", listener);
+
+        await store.save(await makeDto(store, 4));
+        await store.setLastUsed(4);
+
+        expect(listener).toHaveBeenCalledExactlyOnceWith({
+            localId: 4,
+            userId: "user-4",
+            uid: "uid-4",
         });
     });
 

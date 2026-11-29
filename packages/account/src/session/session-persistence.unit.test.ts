@@ -136,8 +136,13 @@ describe("restoreSession from the API", () => {
     it("deletes the session and throws SessionExpired on 401", async () => {
         const { persistence, sessionDb } = setup(() => jsonResponse(401));
         await sessionDb.save(makeDbDto(1));
+        const removed = vi.fn();
+        sessionDb.on("removed", removed);
 
         const error = await captureRejection(persistence.restoreSession(1));
+        expect(removed).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ localId: 1, reason: "unauthorized" }),
+        );
         expect(error).toBeInstanceOf(SessionAuthError);
         expect((error as SessionError).code).toBe(
             SessionErrorCode.SessionExpired,
@@ -479,9 +484,7 @@ describe("removeSession", () => {
     it("returns no user id when the session isn't saved", async () => {
         const { persistence, fetch } = setup();
 
-        expect(await persistence.removeSession(99, { revoke: true })).toBe(
-            undefined,
-        );
+        expect(await persistence.removeSession(99, "signOut")).toBe(undefined);
         expect(fetch).not.toHaveBeenCalled();
     });
 
@@ -496,9 +499,7 @@ describe("removeSession", () => {
             clientKey: "ck",
         });
 
-        expect(await persistence.removeSession(1, { revoke: true })).toBe(
-            "user-1",
-        );
+        expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
         expect(await sessionDb.get(1)).toBeUndefined();
         expect(await tabSessionCache.get(1)).toBeUndefined();
         const request = fetch.mock.calls[0]?.[0];
@@ -518,7 +519,7 @@ describe("removeSession", () => {
             clientKey: "ck",
         });
 
-        expect(await persistence.removeSession(1, { revoke: false })).toBe(
+        expect(await persistence.removeSession(1, "unauthorized")).toBe(
             "user-1",
         );
         expect(await sessionDb.get(1)).toBeUndefined();
@@ -532,9 +533,7 @@ describe("removeSession", () => {
 
         // The server revocation is best-effort; the session is already gone
         // locally, which is what consumers care about.
-        expect(await persistence.removeSession(1, { revoke: true })).toBe(
-            "user-1",
-        );
+        expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 
@@ -546,9 +545,7 @@ describe("removeSession", () => {
 
         // A network failure on the best-effort revocation must not report the
         // sign-out as failed once local teardown has completed.
-        expect(await persistence.removeSession(1, { revoke: true })).toBe(
-            "user-1",
-        );
+        expect(await persistence.removeSession(1, "signOut")).toBe("user-1");
         expect(await sessionDb.get(1)).toBeUndefined();
     });
 });

@@ -117,7 +117,7 @@ On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", l
 
 When the user changes their password, their keys get a new key password. `accountClient.session.updateKeyPassword(session, { keyPassword })` saves the session with it, under a new client key, so that it still unlocks their keys, in this tab and wherever it's restored. Pass `offlineKey` too if the app keeps one: the old one came from the old password.
 
-`accountClient.session.onRemoved(({ localId, userId }) => …)` is called when a user's session leaves the app: signed out, refused by the API, or replaced at its local id by another user's session. Use it e.g. to delete the user's search index. It runs in the tab that removed the session, which waits for it, and it returns a function that stops it.
+`accountClient.session.on("removed", ({ localId, userId, reason }) => …)` is called when a user's session leaves the app, with why: `"signOut"`, `"unauthorized"` when the API refused it, e.g. expired, or `"replaced"` at its local id by another user's session. Use it e.g. to delete the user's search index. After `"unauthorized"`, account usually forks the same user back, so data that takes long to rebuild can stay, for the app to clean up itself if the user doesn't come back. `accountClient.session.on("saved", …)` is called when a session is saved in the app: from a fork, by `session.save`, or again, e.g. by `updateKeyPassword`. Use it e.g. to update what lists the saved sessions. Each runs in the tab that saved or removed the session, which waits for it, and returns a function that stops it.
 
 ## Sessions the app gets itself
 

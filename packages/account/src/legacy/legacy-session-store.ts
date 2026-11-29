@@ -6,9 +6,12 @@ import {
     selfAccessTypeMask,
 } from "../session/access-type.ts";
 import { parseLocalId } from "../session/local-id.ts";
-import { RemovedSessionListeners } from "../session/removed-session-listeners.ts";
+import { SessionListeners } from "../session/session-listeners.ts";
 import type {
     SessionDbDto,
+    SessionDeleteReason,
+    SessionEvents,
+    SessionListener,
     SessionSecrets,
     SessionStore,
 } from "../session/session-store.ts";
@@ -189,7 +192,7 @@ const decryptBlob = async (
  */
 export class LegacySessionStore implements SessionStore {
     #storage: Storage | undefined;
-    #removedListeners = new RemovedSessionListeners();
+    #listeners = new SessionListeners();
 
     /** `storage` is localStorage by default */
     constructor({ storage }: { storage?: Storage } = {}) {
@@ -200,8 +203,11 @@ export class LegacySessionStore implements SessionStore {
         return this.#storage ?? localStorage;
     }
 
-    onRemoved(listener: Parameters<SessionStore["onRemoved"]>[0]): () => void {
-        return this.#removedListeners.add(listener);
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
+    ): () => void {
+        return this.#listeners.on(type, listener);
     }
 
     get(localId: number): Promise<SessionDbDto | undefined> {
@@ -257,14 +263,15 @@ export class LegacySessionStore implements SessionStore {
         const json = serializeLegacySession(dto);
         const replaced = await this.get(dto.data.localId);
         this.#localStorage.setItem(getStorageKey(dto.data.localId), json);
-        if (replaced && replaced.data.userId !== dto.data.userId) {
-            await this.#removedListeners.notify(replaced);
-        }
+        await this.#listeners.saved(dto, replaced);
     }
 
-    async delete(dto: SessionDbDto): Promise<void> {
+    async delete(
+        dto: SessionDbDto,
+        reason: SessionDeleteReason,
+    ): Promise<void> {
         this.#localStorage.removeItem(getStorageKey(dto.data.localId));
-        await this.#removedListeners.notify(dto);
+        await this.#listeners.removed(dto, reason);
     }
 
     /** As the clients repo keeps it: only the last used local id */

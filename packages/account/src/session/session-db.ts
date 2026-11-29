@@ -5,11 +5,13 @@ import {
     encryptKeyPassword,
 } from "./key-password-crypto.ts";
 import { decryptOfflineKey, encryptOfflineKey } from "./offline-key.ts";
-import { RemovedSessionListeners } from "./removed-session-listeners.ts";
+import { SessionListeners } from "./session-listeners.ts";
 import { SessionSource } from "./session-source.ts";
 import type {
     DataDbDto,
-    RemovedSessionListener,
+    SessionEvents,
+    SessionListener,
+    SessionDeleteReason,
     SessionDbDto,
     SessionSecrets,
     SessionStore,
@@ -36,10 +38,13 @@ const withDefaults = (dto: SessionDbDto): SessionDbDto => ({
 
 /** Keeps sessions in IndexedDB */
 export class SessionDb implements SessionStore {
-    #removedListeners = new RemovedSessionListeners();
+    #listeners = new SessionListeners();
 
-    onRemoved(listener: RemovedSessionListener): () => void {
-        return this.#removedListeners.add(listener);
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
+    ): () => void {
+        return this.#listeners.on(type, listener);
     }
 
     async encryptSecrets(
@@ -108,14 +113,12 @@ export class SessionDb implements SessionStore {
             await tx.done;
             return replaced;
         });
-        if (replaced && replaced.data.userId !== dto.data.userId) {
-            await this.#removedListeners.notify(replaced);
-        }
+        await this.#listeners.saved(dto, replaced);
     }
 
-    async delete(dto: SessionDbDto) {
+    async delete(dto: SessionDbDto, reason: SessionDeleteReason) {
         await this.#use((db) => db.delete("sessions", `${dto.data.localId}`));
-        await this.#removedListeners.notify(dto);
+        await this.#listeners.removed(dto, reason);
     }
 
     getAllByLastUse(): Promise<SessionDbDto[]> {

@@ -1,7 +1,11 @@
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { ServiceType } from "@protontech/fetch/policy.ts";
 import { SessionDb } from "./session-db.ts";
-import type { SessionDbDto, SessionStore } from "./session-store.ts";
+import type {
+    SessionDbDto,
+    SessionDeleteReason,
+    SessionStore,
+} from "./session-store.ts";
 import { TabSessionCache, type TabSessionDto } from "./tab-session-cache.ts";
 import { generateClientKey, importClientKey } from "./client-key.ts";
 import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
@@ -131,7 +135,9 @@ export class SessionPersistence {
             });
         });
         if (response.status === 401) {
-            await this.#sessionDb.delete(sessionDbDto).catch(() => {});
+            await this.#sessionDb
+                .delete(sessionDbDto, "unauthorized")
+                .catch(() => {});
             throw new SessionAuthError({
                 code: SessionErrorCode.SessionExpired,
                 localId: sessionDbDto.data.localId,
@@ -155,9 +161,12 @@ export class SessionPersistence {
                 json.ClientKey,
             );
         } catch (error) {
-            // Unusable here, so revoked, or it would stay signed in on the API
+            // Unusable here, so revoked, or it would stay signed in on the API.
+            // Account forks the same user again, as after the API refuses it.
             await this.revokeSession(sessionDbDto.data.uid);
-            await this.#sessionDb.delete(sessionDbDto).catch(() => {});
+            await this.#sessionDb
+                .delete(sessionDbDto, "unauthorized")
+                .catch(() => {});
             throw new SessionAuthError({
                 code: SessionErrorCode.Decryption,
                 localId: sessionDbDto.data.localId,
@@ -401,12 +410,13 @@ export class SessionPersistence {
     }
 
     /**
-     * Drops the session `localId` from this app, and with `revoke` revokes it
-     * too, best effort. Returns its user id, if it was saved.
+     * Drops the session `localId` from this app: when the user signs out,
+     * revoking it too, best effort, or when the API refuses it. Returns its
+     * user id, if it was saved.
      */
     async removeSession(
         localId: number,
-        { revoke }: { revoke: boolean },
+        reason: SessionDeleteReason,
     ): Promise<string | undefined> {
         let sessionDb: SessionDbDto | undefined;
         try {
@@ -421,8 +431,8 @@ export class SessionPersistence {
             if (memSession) {
                 await this.#tabSessionCache.clear();
             }
-            await this.#sessionDb.delete(sessionDb);
-            if (revoke) {
+            await this.#sessionDb.delete(sessionDb, reason);
+            if (reason === "signOut") {
                 await this.#fetch(
                     new Request(`/core/v4/auth`, {
                         method: "DELETE",

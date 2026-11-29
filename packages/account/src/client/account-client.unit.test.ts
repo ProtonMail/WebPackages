@@ -524,7 +524,7 @@ describe("AccountClient.authorize.getLink", () => {
     });
 });
 
-describe("AccountClient.session.onRemoved", () => {
+describe("AccountClient.session.on removed", () => {
     it("hears accounts.list drop a saved session the API no longer accepts", async () => {
         const realSetTimeout = globalThis.setTimeout;
         // The cleanup waits 2s after each session it checks
@@ -541,12 +541,17 @@ describe("AccountClient.session.onRemoved", () => {
         );
         await saveSession(4);
         const removed = new Promise((resolve) => {
-            accountClient.session.onRemoved(resolve);
+            accountClient.session.on("removed", resolve);
         });
 
         expect(await accountClient.accounts.list()).toEqual([]);
 
-        expect(await removed).toEqual({ localId: 4, userId: "user-4" });
+        expect(await removed).toEqual({
+            localId: 4,
+            userId: "user-4",
+            uid: "uid-4",
+            reason: "unauthorized",
+        });
         expect(await new SessionDb().get(4)).toBeUndefined();
     });
 });
@@ -555,7 +560,7 @@ describe("AccountClient.session.signOut", () => {
     it("revokes the session and signs its user out at account", async () => {
         const { accountClient, fetch } = makeAccountClient();
         const removed = vi.fn();
-        accountClient.session.onRemoved(removed);
+        accountClient.session.on("removed", removed);
         await saveSession(4);
 
         const url = await accountClient.session.signOut({
@@ -567,6 +572,8 @@ describe("AccountClient.session.signOut", () => {
         expect(removed).toHaveBeenCalledExactlyOnceWith({
             localId: 4,
             userId: "user-4",
+            uid: "uid-4",
+            reason: "signOut",
         });
         const request = fetch.mock.calls[0]?.[0];
         expect(request?.method).toBe("DELETE");
@@ -677,6 +684,8 @@ describe("AccountClient.session.signOut", () => {
         "drops an unauthorized session, for account to fork again, %s its email",
         async (_, email) => {
             const { accountClient, fetch } = makeAccountClient();
+            const removed = vi.fn();
+            accountClient.session.on("removed", removed);
             await saveSession(4);
 
             const url = await accountClient.session.signOut({
@@ -686,6 +695,13 @@ describe("AccountClient.session.signOut", () => {
             });
 
             expect(await new SessionDb().get(4)).toBeUndefined();
+            // Account usually forks the same user back: the app may keep their data
+            expect(removed).toHaveBeenCalledExactlyOnceWith({
+                localId: 4,
+                userId: "user-4",
+                uid: "uid-4",
+                reason: "unauthorized",
+            });
             // The API no longer accepts it anyway
             expect(fetch).not.toHaveBeenCalled();
             expect(url.searchParams.get("reason")).toBe("expired");
@@ -1023,5 +1039,58 @@ describe("AccountClient.session.unlock", () => {
         expect(
             await captureRejection(accountClient.session.unlock(localId)),
         ).toMatchObject({ code, localId });
+    });
+});
+
+describe("AccountClient.session.on saved", () => {
+    beforeEach(() => {
+        newTab();
+    });
+
+    it("tells when a session is saved: from a fork, by save, and again with a new key password", async () => {
+        const api = makeApi();
+        const accountClient = makeApiClient(api.fetch);
+        const saved = vi.fn();
+        accountClient.session.on("saved", saved);
+
+        const session = await getSession(
+            accountClient,
+            await api.fork("session-uid", {
+                type: "default",
+                keyPassword: "key-password",
+            }),
+        );
+        await accountClient.session.save({
+            localId: 7,
+            uid: "member-uid",
+            userId: "member-id",
+            persistent: true,
+            trusted: false,
+            accessTypeMask: 0,
+            source: 0,
+            keyPassword: "member-key-password",
+        });
+        await accountClient.session.updateKeyPassword(session, {
+            keyPassword: "new-key-password",
+        });
+
+        expect(saved.mock.calls).toEqual([
+            [
+                {
+                    localId: session.localId,
+                    userId: session.userId,
+                    uid: session.uid,
+                },
+            ],
+            [{ localId: 7, userId: "member-id", uid: "member-uid" }],
+            // The same session, under a new client key
+            [
+                {
+                    localId: session.localId,
+                    userId: session.userId,
+                    uid: session.uid,
+                },
+            ],
+        ]);
     });
 });

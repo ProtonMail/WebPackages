@@ -400,7 +400,7 @@ export declare class AuthorizeClient {
 
 ```ts
 import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
-import type { SessionStore } from "./session-store.ts";
+import type { SessionDeleteReason, SessionStore } from "./session-store.ts";
 import { TabSessionCache } from "./tab-session-cache.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
 import type { SessionSource } from "./session-source.ts";
@@ -526,16 +526,13 @@ export declare class SessionPersistence {
      */
     setOfflineKey(session: Session, offlineKey: OfflineKey): Promise<Session>;
     /**
-     * Drops the session `localId` from this app, and with `revoke` revokes it
-     * too, best effort. Returns its user id, if it was saved.
+     * Drops the session `localId` from this app: when the user signs out,
+     * revoking it too, best effort, or when the API refuses it. Returns its
+     * user id, if it was saved.
      */
     removeSession(
         localId: number,
-        {
-            revoke,
-        }: {
-            revoke: boolean;
-        },
+        reason: SessionDeleteReason,
     ): Promise<string | undefined>;
 }
 ```
@@ -601,6 +598,9 @@ export declare const toSessionSource: (value: unknown) => SessionSource;
 ```ts
 import type {
     SessionDbDto,
+    SessionDeleteReason,
+    SessionEvents,
+    SessionListener,
     SessionSecrets,
     SessionStore,
 } from "../session/session-store.ts";
@@ -616,13 +616,16 @@ export declare class LegacySessionStore implements SessionStore {
     #private;
     /** `storage` is localStorage by default */
     constructor({ storage }?: { storage?: Storage });
-    onRemoved(listener: Parameters<SessionStore["onRemoved"]>[0]): () => void;
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
+    ): () => void;
     get(localId: number): Promise<SessionDbDto | undefined>;
     getAll(): Promise<SessionDbDto[]>;
     /** The one in `llid` first, then the last saved */
     getAllByLastUse(): Promise<SessionDbDto[]>;
     save(dto: SessionDbDto): Promise<void>;
-    delete(dto: SessionDbDto): Promise<void>;
+    delete(dto: SessionDbDto, reason: SessionDeleteReason): Promise<void>;
     /** As the clients repo keeps it: only the last used local id */
     setLastUsed(localId: number): Promise<void>;
     /** `llid`, as the clients repo's `getLastUsedLocalID` reads it */
@@ -804,7 +807,11 @@ export declare const serializeSignOutSessions: (
 ```ts
 import type { AccountSessionsClient } from "../account-sessions/account-sessions-client.ts";
 import type { AuthorizeClient } from "../authorize/authorize-client.ts";
-import type { SessionStore } from "../session/session-store.ts";
+import type {
+    SessionEvents,
+    SessionListener,
+    SessionStore,
+} from "../session/session-store.ts";
 import type {
     SaveSessionParams,
     Session,
@@ -912,16 +919,20 @@ export declare class SessionClient {
         secrets: Pick<Session, "keyPassword" | "offlineKey">,
     ): Promise<Session>;
     /**
-     * Calls `listener` when a user's saved session leaves this app, in this
-     * tab: signed out, no longer accepted by the API, or replaced by another
-     * user's session at its local id. E.g. to delete the user's data kept
-     * here. The step that removed it waits for `listener`. Returns a function
-     * that stops it.
+     * Calls `listener` with a user's session, in this tab, when it's:
+     * - `"saved"` in this app: from a fork, by `save`, or again, e.g. by
+     *   `updateKeyPassword`. E.g. to update what lists the saved sessions.
+     * - `"removed"` from this app, for a `reason`: `"signOut"`;
+     *   `"unauthorized"`, refused by the API, e.g. expired, after which account
+     *   usually forks the same user again; or `"replaced"` by another user's
+     *   session at its local id. E.g. to delete the user's data kept here.
+     *
+     * The step that saved or removed it waits for `listener`. Returns a
+     * function that stops it.
      */
-    onRemoved(
-        listener: (
-            session: Pick<Session, "localId" | "userId">,
-        ) => void | Promise<void>,
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
     ): () => void;
 }
 ```
@@ -1019,11 +1030,30 @@ export interface SessionSecrets {
     keyPassword: string;
     offlineKey?: OfflineKey;
 }
-/** A user's session that left the store */
-export type RemovedSessionListener = (session: {
+/** A user's session that the store saved */
+interface SavedSessionEvent {
     localId: number;
     userId: string;
-}) => void | Promise<void>;
+    /** The session's UID, e.g. to tell which session of that user it is */
+    uid: string;
+}
+/**
+ * Why a user's session left the store: signed out, refused by the API, e.g.
+ * expired, or saved over by another user's session at its local id
+ */
+type SessionRemovalReason = "signOut" | "unauthorized" | "replaced";
+/** Why a session is deleted: `"replaced"` comes with a save */
+export type SessionDeleteReason = Exclude<SessionRemovalReason, "replaced">;
+/** A user's session that left the store, and why */
+interface RemovedSessionEvent extends SavedSessionEvent {
+    reason: SessionRemovalReason;
+}
+/** What a store's listeners are told, by event */
+export interface SessionEvents {
+    saved: SavedSessionEvent;
+    removed: RemovedSessionEvent;
+}
+export type SessionListener<T> = (event: T) => void | Promise<void>;
 /**
  * Where sessions are saved, and how their secrets are encrypted there:
  * `SessionDb` by default, or `LegacySessionStore`
@@ -1032,7 +1062,8 @@ export interface SessionStore {
     getAll(): Promise<SessionDbDto[]>;
     get(localId: number): Promise<SessionDbDto | undefined>;
     save(dto: SessionDbDto): Promise<void>;
-    delete(dto: SessionDbDto): Promise<void>;
+    /** Tells the `"removed"` listeners it left for `reason` */
+    delete(dto: SessionDbDto, reason: SessionDeleteReason): Promise<void>;
     /** The saved sessions, the last used first */
     getAllByLastUse(): Promise<SessionDbDto[]>;
     /** The local id of the session used last, which may no longer be saved */
@@ -1040,11 +1071,17 @@ export interface SessionStore {
     /** Marks the session as used at `date`, if it's still saved */
     setLastUsed(localId: number, date: number): Promise<void>;
     /**
-     * Calls `listener` when a user's session leaves the store, through this
-     * instance: deleted, or saved over by another user's session. Returns a
-     * function that stops it.
+     * Calls `listener` when a user's session is, through this instance:
+     * - `"saved"` in the store: a new one, or the same one again, e.g. with a
+     *   new key password.
+     * - `"removed"` from it: deleted, or saved over by another user's session.
+     *
+     * Returns a function that stops it.
      */
-    onRemoved(listener: RemovedSessionListener): () => void;
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
+    ): () => void;
     /** `secrets` as this store keeps them, encrypted with the client key */
     encryptSecrets(
         key: CryptoKey,

@@ -3,7 +3,11 @@ import type {
     AuthorizeClient,
     SignOutSession,
 } from "../authorize/authorize-client.ts";
-import type { SessionStore } from "../session/session-store.ts";
+import type {
+    SessionEvents,
+    SessionListener,
+    SessionStore,
+} from "../session/session-store.ts";
 import type {
     SaveSessionParams,
     Session,
@@ -88,7 +92,7 @@ export class SessionClient {
         }
         const userId = await this.#sessionPersistence.removeSession(
             options.localId,
-            { revoke: options.type === "signOut" },
+            options.type,
         );
         if (options.type === "unauthorized") {
             return this.#authorizeClient.createAuthorizeUrl(
@@ -179,18 +183,22 @@ export class SessionClient {
     }
 
     /**
-     * Calls `listener` when a user's saved session leaves this app, in this
-     * tab: signed out, no longer accepted by the API, or replaced by another
-     * user's session at its local id. E.g. to delete the user's data kept
-     * here. The step that removed it waits for `listener`. Returns a function
-     * that stops it.
+     * Calls `listener` with a user's session, in this tab, when it's:
+     * - `"saved"` in this app: from a fork, by `save`, or again, e.g. by
+     *   `updateKeyPassword`. E.g. to update what lists the saved sessions.
+     * - `"removed"` from this app, for a `reason`: `"signOut"`;
+     *   `"unauthorized"`, refused by the API, e.g. expired, after which account
+     *   usually forks the same user again; or `"replaced"` by another user's
+     *   session at its local id. E.g. to delete the user's data kept here.
+     *
+     * The step that saved or removed it waits for `listener`. Returns a
+     * function that stops it.
      */
-    onRemoved(
-        listener: (
-            session: Pick<Session, "localId" | "userId">,
-        ) => void | Promise<void>,
+    on<T extends keyof SessionEvents>(
+        type: T,
+        listener: SessionListener<SessionEvents[T]>,
     ): () => void {
-        return this.#sessionDb.onRemoved(listener);
+        return this.#sessionDb.on(type, listener);
     }
 
     /**
@@ -207,9 +215,10 @@ export class SessionClient {
         const saved = await Promise.all(
             [...localIds].map(async (localId) => ({
                 localId,
-                userId: await this.#sessionPersistence.removeSession(localId, {
-                    revoke: true,
-                }),
+                userId: await this.#sessionPersistence.removeSession(
+                    localId,
+                    "signOut",
+                ),
             })),
         );
         const sessions = new Map<string, SignOutSession>();

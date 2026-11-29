@@ -87,40 +87,44 @@ describe("SessionDb.delete", () => {
         const db = new SessionDb();
         const dto = makeDbDto(2);
         await db.save(dto);
-        await db.delete(dto);
+        await db.delete(dto, "signOut");
         expect(await db.get(2)).toBeUndefined();
     });
 
     it("is a no-op when the session does not exist", async () => {
         const db = new SessionDb();
         // Should not throw
-        await expect(db.delete(makeDbDto(99))).resolves.toBeUndefined();
+        await expect(
+            db.delete(makeDbDto(99), "signOut"),
+        ).resolves.toBeUndefined();
     });
 });
 
-describe("SessionDb.onRemoved", () => {
+describe("SessionDb.on removed", () => {
     it("tells when a session is deleted, and waits for the listeners", async () => {
         const db = new SessionDb();
         const calls: string[] = [];
-        db.onRemoved(async (session) => {
+        db.on("removed", async (session) => {
             await Promise.resolve();
-            calls.push(`removed ${session.localId} ${session.userId}`);
+            calls.push(
+                `removed ${session.localId} ${session.userId} ${session.reason}`,
+            );
         });
-        db.onRemoved(() => {
+        db.on("removed", () => {
             throw new Error("a listener's own failure");
         });
         await db.save(makeDbDto(2));
 
-        await db.delete(makeDbDto(2));
+        await db.delete(makeDbDto(2), "unauthorized");
         calls.push("deleted");
 
-        expect(calls).toEqual(["removed 2 user-2", "deleted"]);
+        expect(calls).toEqual(["removed 2 user-2 unauthorized", "deleted"]);
     });
 
     it("tells when another user's session is saved over one, not the same user's", async () => {
         const db = new SessionDb();
         const listener = vi.fn();
-        db.onRemoved(listener);
+        db.on("removed", listener);
         await db.save(makeDbDto(1));
 
         await db.save({
@@ -134,20 +138,53 @@ describe("SessionDb.onRemoved", () => {
             ...makeDbDto(1),
             data: { ...makeDbDto(1).data, userId: "other-user" },
         });
+        // The session it replaced: the same user's, saved again as "new"
         expect(listener).toHaveBeenCalledExactlyOnceWith({
             localId: 1,
             userId: "user-1",
+            uid: "new",
+            reason: "replaced",
         });
     });
 
     it("stops telling once the listener is removed", async () => {
         const db = new SessionDb();
         const listener = vi.fn();
-        const stop = db.onRemoved(listener);
+        const stop = db.on("removed", listener);
         await db.save(makeDbDto(1));
 
         stop();
-        await db.delete(makeDbDto(1));
+        await db.delete(makeDbDto(1), "signOut");
+
+        expect(listener).not.toHaveBeenCalled();
+    });
+});
+
+describe("SessionDb.on saved", () => {
+    it("tells when a session is saved, also again, not when it's used", async () => {
+        const db = new SessionDb();
+        const listener = vi.fn();
+        db.on("saved", listener);
+
+        await db.save(makeDbDto(1));
+        await db.save({
+            ...makeDbDto(1),
+            data: { ...makeDbDto(1).data, uid: "new" },
+        });
+        await db.setLastUsed(1, 2000);
+
+        expect(listener.mock.calls).toEqual([
+            [{ localId: 1, userId: "user-1", uid: "uid-1" }],
+            [{ localId: 1, userId: "user-1", uid: "new" }],
+        ]);
+    });
+
+    it("stops telling once the listener is removed", async () => {
+        const db = new SessionDb();
+        const listener = vi.fn();
+        db.on("saved", listener)();
+
+        await db.save(makeDbDto(1));
 
         expect(listener).not.toHaveBeenCalled();
     });

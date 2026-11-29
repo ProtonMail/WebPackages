@@ -168,7 +168,7 @@ export class AccountSessionsClient {
         }
         const saved = await this.#sessionDb.get(sessionDbDto.data.localId);
         if (saved?.data.uid === sessionDbDto.data.uid) {
-            await this.#sessionDb.delete(saved).catch(() => {});
+            await this.#sessionDb.delete(saved, "unauthorized").catch(() => {});
         }
         return false;
     }

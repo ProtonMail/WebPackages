@@ -3,7 +3,7 @@ import type { OfflineKey } from "./offline-key.ts";
 import type { SessionDbDto, SessionStore } from "./session-store.ts";
 import type { Session } from "./session-persistence.ts";
 
-export const toSession = (
+const toSession = (
     { data, meta }: SessionDbDto,
     keyPassword: string,
     clientKey: string,

@@ -12,7 +12,7 @@ import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
 import type { SessionSource } from "./session-source.ts";
 import type { OfflineKey } from "./offline-key.ts";
-import { decryptSession, toSession } from "./decrypt-session.ts";
+import { decryptSession } from "./decrypt-session.ts";
 
 export type { OfflineKey } from "./offline-key.ts";
 
@@ -107,20 +107,22 @@ export class SessionPersistence {
         this.#tabSessionCache = tabSessionCache;
     }
 
+    /**
+     * The session saved under `localId`, decrypted with the client key this
+     * tab keeps. Undefined if the tab has none for it, or if it no longer
+     * decrypts it, e.g. after another tab saved it with a new client key.
+     */
     async #restoreFromTabCache(localId: number): Promise<Session | undefined> {
-        const memSession = await this.#tabSessionCache.get(localId);
-        if (memSession) {
-            const sessionDbDto = await this.#sessionDb.get(localId);
-            return (
-                sessionDbDto &&
-                toSession(
-                    sessionDbDto,
-                    memSession.keyPassword,
-                    memSession.clientKey,
-                    memSession.offlineKey,
-                )
-            );
+        const tabSession = await this.#tabSessionCache.get(localId);
+        const sessionDbDto = tabSession && (await this.#sessionDb.get(localId));
+        if (!tabSession || !sessionDbDto) {
+            return undefined;
         }
+        return decryptSession(
+            this.#sessionDb,
+            sessionDbDto,
+            tabSession.clientKey,
+        ).catch(() => undefined);
     }
 
     /** Unlocks the saved session with its client key from the API */
@@ -231,22 +233,15 @@ export class SessionPersistence {
         await revokeChildSession(this.#fetch, uid);
     }
 
-    /** Makes `sessionDto` the last used session, and keeps it in memory */
-    async setActiveSession({
-        localId,
-        keyPassword,
-        clientKey,
-        offlineKey,
-    }: Session) {
-        const memorySessionDto: TabSessionDto = {
-            localId,
-            keyPassword,
-            clientKey,
-            offlineKey,
-        };
+    /**
+     * Makes the session the last used one, and keeps its client key in this
+     * tab
+     */
+    async setActiveSession({ localId, clientKey }: Session) {
+        const tabSessionDto: TabSessionDto = { localId, clientKey };
         await Promise.all([
             this.#sessionDb.setLastUsed(localId, Date.now()),
-            this.#tabSessionCache.save(memorySessionDto),
+            this.#tabSessionCache.save(tabSessionDto),
         ]);
     }
 

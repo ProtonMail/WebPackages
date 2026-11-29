@@ -486,13 +486,11 @@ export declare class SessionPersistence {
     getLastUsedLocalId(): Promise<number | undefined>;
     /** Logs out the session `uid` only, not its parent or siblings */
     revokeSession(uid: string): Promise<void>;
-    /** Makes `sessionDto` the last used session, and keeps it in memory */
-    setActiveSession({
-        localId,
-        keyPassword,
-        clientKey,
-        offlineKey,
-    }: Session): Promise<void>;
+    /**
+     * Makes the session the last used one, and keeps its client key in this
+     * tab
+     */
+    setActiveSession({ localId, clientKey }: Session): Promise<void>;
     /**
      * Saves the session under its local id, makes it the one in use, and
      * revokes the session saved there before, if it's another one
@@ -1099,15 +1097,13 @@ export {};
 ```ts
 /**
  * This tab's session, which survives a reload but isn't written to disk: see
- * secure-session-storage.ts for how.
+ * secure-session-storage.ts for how. Only its local id and client key, which
+ * decrypts its secrets from the saved session.
  */
 import { getItem, setItem, removeItem } from "./secure-session-storage.ts";
-import type { OfflineKey } from "./offline-key.ts";
 export interface TabSessionDto {
     localId: number;
-    keyPassword: string;
     clientKey: string;
-    offlineKey?: OfflineKey;
 }
 interface Store {
     setItem: typeof setItem;

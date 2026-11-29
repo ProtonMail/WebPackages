@@ -1,15 +1,13 @@
 /**
  * This tab's session, which survives a reload but isn't written to disk: see
- * secure-session-storage.ts for how.
+ * secure-session-storage.ts for how. Only its local id and client key, which
+ * decrypts its secrets from the saved session.
  */
 import { getItem, setItem, removeItem } from "./secure-session-storage.ts";
-import type { OfflineKey } from "./offline-key.ts";
 
 export interface TabSessionDto {
     localId: number;
-    keyPassword: string;
     clientKey: string;
-    offlineKey?: OfflineKey;
 }
 interface Store {
     setItem: typeof setItem;
@@ -45,9 +43,7 @@ export class TabSessionCache {
             const parsedValue = JSON.parse(data) as TabSessionDto;
             const result: TabSessionDto = {
                 localId: parsedValue.localId,
-                keyPassword: parsedValue.keyPassword,
                 clientKey: parsedValue.clientKey,
-                offlineKey: parsedValue.offlineKey,
             };
             if (localId !== undefined && result.localId !== localId) {
                 return undefined;

@@ -44,15 +44,15 @@ Without a local id it falls back the same way. With `email` and no local id it g
 
 ## Where state lives
 
-| State                                                                                                      | Where                                   | Owner                                                               |
-| ---------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
-| Saved sessions: the key password, and the offline key when a fork brings it, encrypted with the client key | IndexedDB `sessions`                    | `session/session-db.ts`, `session/offline-key.ts`                   |
-| This tab's session, encrypted, with the key in `window.name`                                               | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
-| A requested fork's secret and the app's data                                                               | `sessionStorage` `authorize-state-*`    | `authorize/authorize-client.ts`                                     |
-| The local ids account has signed in                                                                        | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
-| With `legacyStorage`, the saved sessions in the clients repo's format, and the last used local id          | `localStorage` `ps-<localId>`, `llid`   | `legacy/legacy-session-store.ts`                                    |
-| The client key                                                                                             | The API, `/auth/v4/sessions/local/key`  | `session/session-persistence.ts`                                    |
-| The switcher list cache                                                                                    | Memory                                  | `account-sessions/account-sessions-client.ts`                       |
+| State                                                                                                                      | Where                                   | Owner                                                               |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| Saved sessions: the key password, and the offline key when a fork brings it, encrypted with the client key                 | IndexedDB `sessions`                    | `session/session-db.ts`, `session/offline-key.ts`                   |
+| This tab's local id and client key, which decrypts the rest of its saved session, encrypted, with the key in `window.name` | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
+| A requested fork's secret and the app's data                                                                               | `sessionStorage` `authorize-state-*`    | `authorize/authorize-client.ts`                                     |
+| The local ids account has signed in                                                                                        | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
+| With `legacyStorage`, the saved sessions in the clients repo's format, and the last used local id                          | `localStorage` `ps-<localId>`, `llid`   | `legacy/legacy-session-store.ts`                                    |
+| The client key                                                                                                             | The API, `/auth/v4/sessions/local/key`  | `session/session-persistence.ts`                                    |
+| The switcher list cache                                                                                                    | Memory                                  | `account-sessions/account-sessions-client.ts`                       |
 
 ## Rules
 

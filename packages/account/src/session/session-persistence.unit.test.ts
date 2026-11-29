@@ -267,7 +267,6 @@ describe("listSavedLocalIds", () => {
         const { persistence, tabSessionCache } = await setupSessions();
         await tabSessionCache.save({
             localId: tabLocalId,
-            keyPassword: "kp",
             clientKey: "ck",
         });
 
@@ -319,9 +318,9 @@ describe("saveSession", () => {
             accessTypeMask: 1,
             source: SessionSource.Saml,
         });
-        expect(await tabSessionCache.get(1)).toMatchObject({
+        // Only what decrypts the rest from the saved session
+        expect(await tabSessionCache.get(1)).toEqual({
             localId: 1,
-            keyPassword: "the-key-password",
             clientKey: "serialized-client-key",
         });
         const request = fetch.mock.calls[0]?.[0];
@@ -427,7 +426,6 @@ describe("restoreSession", () => {
         await sessionDb.save(makeSamlDbDto(1));
         await tabSessionCache.save({
             localId: 1,
-            keyPassword: "kp",
             clientKey: "ck",
         });
 
@@ -437,17 +435,41 @@ describe("restoreSession", () => {
             localId: 1,
             uid: "uid-1",
             source: SessionSource.Saml,
-            keyPassword: "kp",
+            keyPassword: "decrypted-key-password",
             clientKey: "ck",
         });
+        // Decrypted with the tab's client key
+        expect(importClientKey).toHaveBeenCalledWith("ck");
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("asks the API for the client key when the tab's no longer decrypts the session, e.g. another tab saved it again", async () => {
+        const { persistence, sessionDb, tabSessionCache, fetch } = setup(() =>
+            jsonResponse(200, { ClientKey: "network-client-key" }),
+        );
+        await sessionDb.save(makeSamlDbDto(1));
+        await tabSessionCache.save({ localId: 1, clientKey: "ck" });
+        vi.mocked(decryptKeyPassword).mockRejectedValueOnce(
+            new Error("OperationError"),
+        );
+
+        const result = await persistence.restoreSession(1);
+
+        expect(result).toMatchObject({
+            keyPassword: "decrypted-key-password",
+            clientKey: "network-client-key",
+        });
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(await tabSessionCache.get(1)).toEqual({
+            localId: 1,
+            clientKey: "network-client-key",
+        });
     });
 
     it("doesn't use the memory session once it's no longer saved", async () => {
         const { persistence, tabSessionCache } = setup();
         await tabSessionCache.save({
             localId: 1,
-            keyPassword: "kp",
             clientKey: "ck",
         });
 
@@ -496,7 +518,6 @@ describe("removeSession", () => {
         await sessionDb.save(makeDbDto(1));
         await tabSessionCache.save({
             localId: 1,
-            keyPassword: "kp",
             clientKey: "ck",
         });
 
@@ -516,7 +537,6 @@ describe("removeSession", () => {
         await sessionDb.save(makeDbDto(1));
         await tabSessionCache.save({
             localId: 1,
-            keyPassword: "kp",
             clientKey: "ck",
         });
 

@@ -115,9 +115,11 @@ window.location.assign(
 
 On a 401, `handleSessionExpired` above signs out with `{ type: "unauthorized", localId }`: the session is dropped without revoking it, and account forks it back if it still has it. Otherwise the user signs in again, as `email` if the app passes it. Its `data` comes back from `session.get`, as there.
 
+## Session changes
+
 When the user changes their password, their keys get a new key password. `accountClient.session.updateKeyPassword(session, { keyPassword })` saves the session with it, under a new client key, so that it still unlocks their keys, in this tab and wherever it's restored. Pass `offlineKey` too if the app keeps one: the old one came from the old password.
 
-`accountClient.session.on("removed", ({ localId, userId, reason }) => …)` is called when a user's session leaves the app, with why: `"signOut"`, `"unauthorized"` when the API refused it, e.g. expired, or `"replaced"` at its local id by another user's session. Use it e.g. to delete the user's search index. After `"unauthorized"`, account usually forks the same user back, so data that takes long to rebuild can stay, for the app to clean up itself if the user doesn't come back. `accountClient.session.on("saved", …)` is called when a session is saved in the app: from a fork, by `session.save`, or again, e.g. by `updateKeyPassword`. Use it e.g. to update what lists the saved sessions. Each runs in the tab that saved or removed the session, which waits for it, and returns a function that stops it.
+`accountClient.session.on("removed", ({ localId, userId, reason }) => …)` is called when a session leaves the app: `"signOut"` in this app, `"unauthorized"` or `"replaced"` by another user's session. `"unauthorized"` means it's no longer usable: the API refused it, e.g. it expired or the user signed out at account or in another app, or it can't be decrypted. Account forks the same user back if it still has them. Use it e.g. to delete the user's search index, after `"unauthorized"` only once it's clear the same user doesn't come back. `on("saved", …)` is called when a session is saved: from a fork, by `session.save`, or again. Each runs in the tab that made the change, which waits for it, and returns a function that stops it.
 
 ## Sessions the app gets itself
 

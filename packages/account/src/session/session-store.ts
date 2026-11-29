@@ -46,8 +46,9 @@ interface SavedSessionEvent {
 }
 
 /**
- * Why a user's session left the store: signed out, refused by the API, e.g.
- * expired, or saved over by another user's session at its local id
+ * Why a user's session left the store: signed out in this app; no longer
+ * usable, e.g. expired, signed out at account or in another app, or not
+ * decryptable; or saved over by another user's session at its local id
  */
 type SessionRemovalReason = "signOut" | "unauthorized" | "replaced";
 

@@ -186,10 +186,13 @@ export class SessionClient {
      * Calls `listener` with a user's session, in this tab, when it's:
      * - `"saved"` in this app: from a fork, by `save`, or again, e.g. by
      *   `updateKeyPassword`. E.g. to update what lists the saved sessions.
-     * - `"removed"` from this app, for a `reason`: `"signOut"`;
-     *   `"unauthorized"`, refused by the API, e.g. expired, after which account
-     *   usually forks the same user again; or `"replaced"` by another user's
-     *   session at its local id. E.g. to delete the user's data kept here.
+     * - `"removed"` from this app, for a `reason`: `"signOut"` in this app;
+     *   `"unauthorized"`, no longer usable: the API refused it, e.g. it expired
+     *   or the user signed out at account or in another app, or it can't be
+     *   decrypted, and account forks the same user back if it still has them;
+     *   or `"replaced"` by another user's session at its local id. E.g. to
+     *   delete the user's data kept here, after `"unauthorized"` only once
+     *   it's clear the same user doesn't come back.
      *
      * The step that saved or removed it waits for `listener`. Returns a
      * function that stops it.

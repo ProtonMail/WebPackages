@@ -20,13 +20,13 @@ Imports only go down, type-only ones included, so that a change to forks stays i
 
 The export map in `package.json` is the contract. `pnpm typecheck` fails when it changes and [`account.api.md`](../account.api.md) hasn't been updated with `pnpm api-report`.
 
-| Entry                                                                                                                                                       | For                                                                                                                                                         |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client/account-client.ts`                                                                                                                                  | Most apps: `session` (`get`, `signOut`, `on`), `accounts` (`list`), `authorize` (`createUrl`, `getLink`), `offline` (`enable`, `list`, `unlock`, `disable`) |
-| `session/session-persistence.ts`                                                                                                                            | `Session`, and saving and restoring sessions directly                                                                                                       |
-| `session/local-id.ts`, `session/access-type.ts`, `session/session-source.ts`                                                                                | `/u/<localId>` URLs, the access type bitmask, how the user signed in                                                                                        |
-| `legacy/legacy-session-store.ts`                                                                                                                            | Keeping sessions in the clients repo's format (`legacyStorage`)                                                                                             |
-| `client/session-resolver.ts`, `authorize/authorize-client.ts`, `account-sessions/account-sessions-client.ts`, `account-sessions/account-sessions-cookie.ts` | Building `AccountClient`'s parts yourself                                                                                                                   |
+| Entry                                                                                                                                                       | For                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `client/account-client.ts`                                                                                                                                  | Most apps: `AccountClient` and its groups, `session`, `accounts` and `authorize`, which the README shows |
+| `session/session-persistence.ts`                                                                                                                            | `Session`, and saving and restoring sessions directly                                                    |
+| `session/local-id.ts`, `session/access-type.ts`, `session/session-source.ts`                                                                                | `/u/<localId>` URLs, the access type bitmask, how the user signed in                                     |
+| `legacy/legacy-session-store.ts`                                                                                                                            | Keeping sessions in the clients repo's format (`legacyStorage`)                                          |
+| `client/session-resolver.ts`, `authorize/authorize-client.ts`, `account-sessions/account-sessions-client.ts`, `account-sessions/account-sessions-cookie.ts` | Building `AccountClient`'s parts yourself                                                                |
 
 ## session.get
 
@@ -41,6 +41,10 @@ On account's callback it pulls the fork. If the local id already has that sessio
 | N can't be restored, and there's no `iaas` | Account, for N                                                                                                   |
 
 Without a local id it falls back the same way. With `email` and no local id it goes to account. With `legacyStorage` it falls back to the last used session only, as the clients repo does: without a local id it's the one in `llid`, as if requested, and it's the only one tried instead of N. `iaas` only ever saves a redirect: when it's missing or stale, the user takes one they didn't need, but lands in the right account. A call while one for the same URL, local id and email runs gets that call's result, since a fork can be pulled only once. It rejects only with `GetSessionError`.
+
+A tab uses its cached session without asking the API. That's safe because account revokes the app's forks when it signs out: a tab still holding one gets a 401 on its first request, also when account later reuses the local id.
+
+`iaas` leaves out OAuth and MSP sessions on purpose: they're only for account itself, so no other app is opened with one.
 
 ## Where state lives
 
@@ -84,6 +88,4 @@ Without a local id it falls back the same way. With `email` and no local id it g
 ## Known limits
 
 - **Account writes `iaas` from JavaScript**, so Safari and Brave keep it 7 days. `session.get` extends it, but after a week without any Proton app a dead `/u/N` goes to account.
-- **`iaas` leaves out OAuth and MSP sessions.** Opened with one, `session.get` falls back to another account instead of forking it.
-- **The tab cache is used without asking the API.** That relies on account revoking the app's forks when it signs out, also when it later reuses the local id.
 - **`authorize/authorize-client.ts` holds the authorize URLs, the fork state, callback parsing and the HTTP calls together.** They change together. Split it if it keeps growing.

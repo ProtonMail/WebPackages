@@ -13,8 +13,8 @@ export class AuthorizeUrlClient {
 
     /**
      * Returns where to send the user for `intent`: navigate to it in this
-     * tab. The fork comes back bound to a fork secret kept in this tab, with
-     * `data`, which `session.get` returns.
+     * tab. `data` is kept in this tab, and `session.get` returns it with the
+     * session. Off account's site, so is the fork secret the fork is bound to.
      */
     createUrl<T>(intent: AuthorizeIntent, data?: T): Promise<URL> {
         return this.#authorizeClient.createAuthorizeUrl(intent, data ?? null);

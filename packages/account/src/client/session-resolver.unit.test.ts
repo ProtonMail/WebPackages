@@ -86,11 +86,13 @@ function makeCallbackParams(state = "state-key"): AuthorizeCallbackParameters {
 function makeClient({
     fallback,
 }: { fallback?: "saved-sessions" | "last-used" } = {}) {
-    // Requests forks for real, pulling them is mocked
+    // Requests forks for real, pulling them is mocked. Off account's site,
+    // so that forks are bound to a fork secret.
     const realAuthorizeClient = new AuthorizeClient({
         fetch: () => Promise.reject(new Error("no fetch")),
         app: "proton-calendar",
         accountUrl: new URL("https://account.proton.me"),
+        redirectUrl: new URL("http://localhost:5173/"),
     });
     const authorizeClient = {
         parseCallbackUrl: vi.fn<AuthorizeClient["parseCallbackUrl"]>(

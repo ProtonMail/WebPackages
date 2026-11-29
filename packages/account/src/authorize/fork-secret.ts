@@ -2,8 +2,8 @@ import { computeSHA256 } from "@protontech/crypto/subtle/hash.ts";
 
 /**
  * Creates a new fork secret and its SHA-256 for account: the fork challenge.
- * Account binds the fork to the challenge, and only the client holding the
- * secret can pull it, so a leaked selector is not enough. See
+ * This client presents the secret when it pulls the fork, which lets it pull
+ * the fork off account's site, e.g. on localhost or in a Tauri app. See
  * `AuthorizeClient.createAuthorizeUrl` for where the secret is kept.
  */
 export const generateForkSecret = async () => {

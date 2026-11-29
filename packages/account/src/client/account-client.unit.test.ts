@@ -480,12 +480,12 @@ describe("AccountClient.session.get data", () => {
             AuthorizeState.read(
                 result.authorizeUrl.searchParams.get("state") ?? "",
             ),
-        ).toEqual(new AuthorizeState(null, "fork-secret"));
+        ).toEqual(new AuthorizeState(null));
     });
 });
 
 describe("AccountClient.authorize.createUrl", () => {
-    it("requests a fork for the app, bound to a fork secret kept with the data", async () => {
+    it("requests a fork for the app, keeping the data, unbound on account's site", async () => {
         const { accountClient } = makeAccountClient();
 
         const url = await accountClient.authorize.createUrl(
@@ -501,10 +501,10 @@ describe("AccountClient.authorize.createUrl", () => {
             "https://calendar.proton.me/",
         );
         expect(url.searchParams.get("t")).toBe("3");
-        expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
+        expect(url.searchParams.has("forkChallenge")).toBe(false);
         expect(
             AuthorizeState.read(url.searchParams.get("state") ?? ""),
-        ).toEqual(new AuthorizeState({ returnTo: "/inbox" }, "fork-secret"));
+        ).toEqual(new AuthorizeState({ returnTo: "/inbox" }));
     });
 });
 
@@ -582,10 +582,9 @@ describe("AccountClient.session.signOut", () => {
         expect(url.searchParams.get("t")).toBe("1");
         expect(getSignedOutSessions(url)).toEqual([{ l: 4, id: "user-4" }]);
         // Account forks the session the user picks next back to this tab
-        expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         expect(
             AuthorizeState.read(url.searchParams.get("state") ?? ""),
-        ).toEqual(new AuthorizeState(null, "fork-secret"));
+        ).toEqual(new AuthorizeState(null));
     });
 
     it("clears account's device recovery data if asked", async () => {
@@ -711,7 +710,7 @@ describe("AccountClient.session.signOut", () => {
             expect(url.searchParams.get("email")).toBe(email ?? null);
             expect(
                 AuthorizeState.read(url.searchParams.get("state") ?? ""),
-            ).toEqual(new AuthorizeState(null, "fork-secret"));
+            ).toEqual(new AuthorizeState(null));
         },
     );
 
@@ -728,10 +727,7 @@ describe("AccountClient.session.signOut", () => {
         expect(
             AuthorizeState.read(url.searchParams.get("state") ?? ""),
         ).toEqual(
-            new AuthorizeState(
-                { href: "https://calendar.proton.me/week" },
-                "fork-secret",
-            ),
+            new AuthorizeState({ href: "https://calendar.proton.me/week" }),
         );
     });
 });

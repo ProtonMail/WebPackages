@@ -331,7 +331,8 @@ export interface AuthorizeClientOptions {
     accountUrl: URL;
     /**
      * Where account sends the user back with the fork, if not the default:
-     * to its path, or to `/login` if that's `/`
+     * to its path, or to `/login` if that's `/`. Off account's site, e.g. on
+     * localhost or in a Tauri app, forks are bound to a fork secret.
      */
     redirectUrl?: URL;
     /**
@@ -352,12 +353,12 @@ export declare class AuthorizeClient {
     parseCallbackUrl(url: URL): AuthorizeCallbackParameters | null;
     /**
      * Requests a fork for this tab to pull: navigate to the URL in this tab.
+     * `data` is kept in this tab, in a new {@link AuthorizeState} whose key is
+     * the fork's state, and `session.get` returns it.
      *
-     * The fork is bound to a new fork secret: account only gets its SHA-256,
-     * and the secret is kept in this tab with `data`, in a new
-     * {@link AuthorizeState} whose key is the fork's state. `session.get`
-     * presents the secret when it pulls the fork, and returns `data`.
-     *
+     * When account sends the fork off its site, see `redirectUrl`, the fork is
+     * bound to a new fork secret: account only gets its SHA-256, the secret is
+     * kept with `data`, and `session.get` presents it when it pulls the fork.
      * If the secret can't be created, the fork is left unbound rather than
      * failing the sign-in. If nothing can be kept in this tab, the same goes
      * for `data`.
@@ -774,8 +775,8 @@ export declare class AuthorizeUrlClient {
     constructor({ authorizeClient }: { authorizeClient: AuthorizeClient });
     /**
      * Returns where to send the user for `intent`: navigate to it in this
-     * tab. The fork comes back bound to a fork secret kept in this tab, with
-     * `data`, which `session.get` returns.
+     * tab. `data` is kept in this tab, and `session.get` returns it with the
+     * session. Off account's site, so is the fork secret the fork is bound to.
      */
     createUrl<T>(intent: AuthorizeIntent, data?: T): Promise<URL>;
     /**

@@ -164,7 +164,7 @@ const makeAuthorizeClient = (
     });
 
 describe("AuthorizeClient.createAuthorizeUrl", () => {
-    it("requests the fork at account, bound to a fork secret kept with the data", async () => {
+    it("requests the fork at account, keeping the data", async () => {
         const url = await makeAuthorizeClient().createAuthorizeUrl(
             { type: "switch" },
             { returnTo: "/inbox" },
@@ -176,12 +176,51 @@ describe("AuthorizeClient.createAuthorizeUrl", () => {
         expect(url.searchParams.get("redirectUrl")).toBe(
             "https://calendar.proton.me/",
         );
-        expect(url.searchParams.get("forkChallenge")).toBe("fork-challenge");
         const state = url.searchParams.get("state");
         expect(state).toMatch(/^[\w-]{43}$/);
         expect(AuthorizeState.read(state ?? "")).toEqual(
-            new AuthorizeState({ returnTo: "/inbox" }, "fork-secret"),
+            new AuthorizeState({ returnTo: "/inbox" }),
         );
+    });
+
+    it.each([
+        ["localhost", "http://localhost:5173/", true],
+        ["a Tauri app", "tauri://localhost/", true],
+        ["a Tauri app on Windows", "https://tauri.localhost/", true],
+        ["another site", "https://calendar.example.com/", true],
+        ["account's site without https", "http://calendar.proton.me/", true],
+        ["account's site", "https://calendar.proton.me/", false],
+    ])(
+        "binds the fork to a fork secret kept with the data when account sends it to %s: %s",
+        async (_, redirectUrl, bound) => {
+            const url = await makeAuthorizeClient(
+                undefined,
+                new URL(redirectUrl),
+            ).createAuthorizeUrl({ type: "switch" }, { returnTo: "/inbox" });
+
+            expect(url.searchParams.get("forkChallenge")).toBe(
+                bound ? "fork-challenge" : null,
+            );
+            expect(
+                AuthorizeState.read(url.searchParams.get("state") ?? ""),
+            ).toEqual(
+                new AuthorizeState(
+                    { returnTo: "/inbox" },
+                    bound ? "fork-secret" : undefined,
+                ),
+            );
+        },
+    );
+
+    it("doesn't bind the fork when account sends it to its default, the app on account's site", async () => {
+        const url = await new AuthorizeClient({
+            fetch: () => Promise.reject(new Error("no fetch")),
+            app: "proton-calendar",
+            accountUrl: new URL("https://account.proton.me"),
+        }).createAuthorizeUrl({ type: "switch" });
+
+        expect(url.searchParams.has("forkChallenge")).toBe(false);
+        expect(generateForkSecret).not.toHaveBeenCalled();
     });
 
     it("uses a new state for every fork", async () => {
@@ -201,7 +240,7 @@ describe("AuthorizeClient.createAuthorizeUrl", () => {
             `authorize-state-${states[1]}`,
         ]);
         expect(AuthorizeState.read(states[0] ?? "")).toEqual(
-            new AuthorizeState(null, "fork-secret"),
+            new AuthorizeState(null),
         );
     });
 
@@ -210,10 +249,10 @@ describe("AuthorizeClient.createAuthorizeUrl", () => {
             new Error("NotSupportedError"),
         );
 
-        const url = await makeAuthorizeClient().createAuthorizeUrl(
-            { type: "switch" },
-            { returnTo: "/inbox" },
-        );
+        const url = await makeAuthorizeClient(
+            undefined,
+            new URL("http://localhost:5173/"),
+        ).createAuthorizeUrl({ type: "switch" }, { returnTo: "/inbox" });
 
         expect(url.searchParams.has("forkChallenge")).toBe(false);
         expect(

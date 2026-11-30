@@ -55,7 +55,7 @@ export declare class AccountClient {
         app,
         accountUrl,
         redirectUrl,
-    }: AuthorizeClientOptions & {
+    }: Omit<AuthorizeClientOptions, "offlineKey"> & {
         cookieStorage: CookieStorage;
         url: URL;
     });
@@ -183,6 +183,7 @@ export declare const AccountAuthorizeQueryParameters: {
     RedirectUrl: string;
     Email: string;
     ForkChallenge: string;
+    PayloadType: string;
 };
 export interface AuthorizeParametersOptions {
     app: `proton-${string}`;
@@ -198,6 +199,8 @@ export interface AuthorizeParametersOptions {
      * {@link AuthorizeClient.createAuthorizeUrl}
      */
     forkChallenge?: string;
+    /** Asks account for the offline key, see {@link AuthorizeClientOptions} */
+    offlineKey?: boolean;
 }
 /** Why the app sends the user to account, which forks a session back to it */
 export type AuthorizeIntent =
@@ -306,6 +309,11 @@ export interface AuthorizeClientOptions {
     accountUrl: URL;
     /** Where account sends the user back with the fork, if not the default */
     redirectUrl?: URL;
+    /**
+     * Asks account for the offline key of sessions signed in with a password,
+     * which it then adds to their forks, for `Session.offlineKey`
+     */
+    offlineKey?: boolean;
 }
 export declare class AuthorizeClient {
     #private;
@@ -314,6 +322,7 @@ export declare class AuthorizeClient {
         app,
         accountUrl,
         redirectUrl,
+        offlineKey,
     }: AuthorizeClientOptions);
     parseCallbackUrl(url: URL): AuthorizeCallbackParameters | null;
     /**
@@ -370,6 +379,8 @@ import type { ProtonFetch } from "@protontech/fetch/fetch.ts";
 import { SessionDb } from "./session-db.ts";
 import { TabSessionCache } from "./tab-session-cache.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
+import { type OfflineKey } from "./offline-key.ts";
+export type { OfflineKey } from "./offline-key.ts";
 export interface SaveSessionParams {
     localId: number;
     uid: string;
@@ -378,6 +389,11 @@ export interface SaveSessionParams {
     trusted: boolean;
     accessTypeMask: SessionAccessTypeMask;
     keyPassword: string;
+    /**
+     * From a sign-in with a password, for apps that ask account for it, see
+     * `AuthorizeClientOptions.offlineKey`
+     */
+    offlineKey?: OfflineKey;
 }
 /** A session the app can use */
 export interface Session extends SaveSessionParams {
@@ -438,6 +454,7 @@ export declare class SessionPersistence {
         localId,
         keyPassword,
         clientKey,
+        offlineKey,
     }: Session): Promise<void>;
     /**
      * Saves the session under its local id, makes it the one in use, and
@@ -449,6 +466,11 @@ export declare class SessionPersistence {
      * unlocked with the API, which drops it if the API no longer accepts it
      */
     restoreSession(localId: number): Promise<Session>;
+    /**
+     * Adds `offlineKey` to the saved `session`, keeping its UID and client
+     * key, e.g. when a fork brings one for the same session
+     */
+    setOfflineKey(session: Session, offlineKey: OfflineKey): Promise<Session>;
     /**
      * Drops the session `localId` from this app, and with `revoke` revokes it
      * too, best effort. Returns its user id, if it was saved.
@@ -587,6 +609,34 @@ export declare class AccountSessionsCookie {
 }
 ```
 
+## Internal: src/session/offline-key.ts (not exported, referenced by the API)
+
+```ts
+/**
+ * Account's Argon2 of the user's password. Only sessions signed in with a
+ * password have one, and only for apps that ask account for it.
+ */
+export interface OfflineKey {
+    /** Base64. An app can encrypt its offline data with it, as Pass does */
+    key: string;
+    /** Argon2's salt, base64 */
+    salt: string;
+}
+/** The offline key, encrypted with the client key, for restores online */
+export interface OfflineKeyDto {
+    salt: string;
+    key: Uint8Array<ArrayBuffer>;
+}
+export declare const encryptOfflineKey: (
+    offlineKey: OfflineKey,
+    clientKey: CryptoKey,
+) => Promise<OfflineKeyDto>;
+export declare const decryptOfflineKey: (
+    dto: OfflineKeyDto,
+    clientKey: CryptoKey,
+) => Promise<OfflineKey>;
+```
+
 ## Internal: src/session/secure-session-storage.ts (not exported, referenced by the API)
 
 ```ts
@@ -618,6 +668,7 @@ export declare function removeItem(storageKey: string): Promise<void>;
 
 ```ts
 import { type SessionAccessTypeMask } from "./access-type.ts";
+import type { OfflineKeyDto } from "./offline-key.ts";
 interface DataDbDto {
     localId: number;
     uid: string;
@@ -626,6 +677,7 @@ interface DataDbDto {
     accessTypeMask: SessionAccessTypeMask;
     userId: string;
     payload: Uint8Array<ArrayBuffer>;
+    offlineKey?: OfflineKeyDto;
 }
 interface MetaDbDto {
     persistedAt: number;
@@ -657,10 +709,12 @@ export {};
  * secure-session-storage.ts for how.
  */
 import { getItem, setItem, removeItem } from "./secure-session-storage.ts";
+import type { OfflineKey } from "./offline-key.ts";
 export interface TabSessionDto {
     localId: number;
     keyPassword: string;
     clientKey: string;
+    offlineKey?: OfflineKey;
 }
 interface Store {
     setItem: typeof setItem;

@@ -26,6 +26,7 @@ export const AccountAuthorizeQueryParameters = {
     RedirectUrl: "redirectUrl",
     Email: "email",
     ForkChallenge: "forkChallenge",
+    PayloadType: "pt",
 };
 
 /** The only fork payload version {@link AuthorizeClient.pullFork} decrypts */
@@ -45,6 +46,8 @@ export interface AuthorizeParametersOptions {
      * {@link AuthorizeClient.createAuthorizeUrl}
      */
     forkChallenge?: string;
+    /** Asks account for the offline key, see {@link AuthorizeClientOptions} */
+    offlineKey?: boolean;
 }
 
 /** Why the app sends the user to account, which forks a session back to it */
@@ -75,7 +78,7 @@ export interface ResumeIntent {
 
 type IntentParameters = Omit<
     AuthorizeParametersOptions,
-    "app" | "redirectUrl" | "state" | "forkChallenge"
+    "app" | "redirectUrl" | "state" | "forkChallenge" | "offlineKey"
 >;
 
 const getIntentParameters = (
@@ -175,6 +178,12 @@ export class AuthorizeParameters {
             searchParams.append(
                 AccountAuthorizeQueryParameters.ForkChallenge,
                 options.forkChallenge,
+            );
+        }
+        if (options.offlineKey) {
+            searchParams.append(
+                AccountAuthorizeQueryParameters.PayloadType,
+                "offline",
             );
         }
         const hashParams = new URLSearchParams();
@@ -404,6 +413,11 @@ export interface AuthorizeClientOptions {
     accountUrl: URL;
     /** Where account sends the user back with the fork, if not the default */
     redirectUrl?: URL;
+    /**
+     * Asks account for the offline key of sessions signed in with a password,
+     * which it then adds to their forks, for `Session.offlineKey`
+     */
+    offlineKey?: boolean;
 }
 
 export class AuthorizeClient {
@@ -411,17 +425,20 @@ export class AuthorizeClient {
     #app: `proton-${string}`;
     #accountUrl: URL;
     #redirectUrl: URL | undefined;
+    #offlineKey: boolean;
 
     constructor({
         fetch,
         app,
         accountUrl,
         redirectUrl,
+        offlineKey = false,
     }: AuthorizeClientOptions) {
         this.#fetch = fetch;
         this.#app = app;
         this.#accountUrl = accountUrl;
         this.#redirectUrl = redirectUrl;
+        this.#offlineKey = offlineKey;
     }
 
     parseCallbackUrl(url: URL) {
@@ -440,6 +457,7 @@ export class AuthorizeClient {
             ...parameters,
             app: this.#app,
             redirectUrl: this.#redirectUrl?.toString(),
+            offlineKey: this.#offlineKey,
         });
         return new URL(
             `/authorize${authorizeParameters.serialize()}`,
@@ -544,6 +562,11 @@ export class AuthorizeClient {
                 trusted: authorizeCallbackParameters.dto.trusted,
                 accessTypeMask: getForkSelectorDto.AccessType,
                 keyPassword: payloadResult.keyPassword,
+                // Only for apps that asked for it, which then keep it
+                ...(this.#offlineKey &&
+                    payloadResult.offlineKey && {
+                        offlineKey: payloadResult.offlineKey,
+                    }),
             },
             accessToken: getForkSelectorDto.AccessToken,
             refreshToken: getForkSelectorDto.RefreshToken,

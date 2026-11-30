@@ -1,7 +1,10 @@
 import { decryptData } from "@protontech/crypto/subtle/aesGcm.ts";
+import type { OfflineKey } from "../session/offline-key.ts";
 
 export interface ForkPayload {
     keyPassword: string;
+    /** In offline payloads, which account sends when asked, see `AuthorizeClientOptions.offlineKey` */
+    offlineKey?: OfflineKey;
 }
 
 /** Decrypts a fork's payload, which only version 3 can */
@@ -18,9 +21,22 @@ export const decryptForkPayload = async (
         Uint8Array.fromBase64(data),
         new TextEncoder().encode("fork"),
     );
-    // Offline payloads also carry an offline key, which nothing uses
-    const payload = JSON.parse(new TextDecoder().decode(value)) as {
+    const {
+        type,
+        keyPassword = "",
+        offlineKeyPassword,
+        offlineKeySalt,
+    } = JSON.parse(new TextDecoder().decode(value)) as {
+        type?: string;
         keyPassword?: string;
+        offlineKeyPassword?: string;
+        offlineKeySalt?: string;
     };
-    return { keyPassword: payload.keyPassword ?? "" };
+    if (type === "offline" && offlineKeyPassword && offlineKeySalt) {
+        return {
+            keyPassword,
+            offlineKey: { key: offlineKeyPassword, salt: offlineKeySalt },
+        };
+    }
+    return { keyPassword };
 };

@@ -3,12 +3,13 @@ import { ServiceType } from "@protontech/fetch/policy.ts";
 import { SessionDb, type SessionDbDto } from "./session-db.ts";
 import { TabSessionCache, type TabSessionDto } from "./tab-session-cache.ts";
 import { generateClientKey, importClientKey } from "./client-key.ts";
-import {
-    decryptKeyPassword,
-    encryptKeyPassword,
-} from "./key-password-crypto.ts";
+import { encryptKeyPassword } from "./key-password-crypto.ts";
 import { fetchClientKey, revokeChildSession } from "./session-requests.ts";
 import type { SessionAccessTypeMask } from "./access-type.ts";
+import { type OfflineKey, encryptOfflineKey } from "./offline-key.ts";
+import { decryptSession, toSession } from "./decrypt-session.ts";
+
+export type { OfflineKey } from "./offline-key.ts";
 
 interface GetClientKeyDto {
     ClientKey: string;
@@ -22,6 +23,11 @@ export interface SaveSessionParams {
     trusted: boolean;
     accessTypeMask: SessionAccessTypeMask;
     keyPassword: string;
+    /**
+     * From a sign-in with a password, for apps that ask account for it, see
+     * `AuthorizeClientOptions.offlineKey`
+     */
+    offlineKey?: OfflineKey;
 }
 
 /** A session the app can use */
@@ -29,21 +35,6 @@ export interface Session extends SaveSessionParams {
     /** This session's key on the API, which encrypts its key password here */
     clientKey: string;
 }
-
-const toSession = (
-    { data }: SessionDbDto,
-    keyPassword: string,
-    clientKey: string,
-): Session => ({
-    localId: data.localId,
-    uid: data.uid,
-    userId: data.userId,
-    persistent: data.persistent,
-    trusted: data.trusted,
-    accessTypeMask: data.accessTypeMask,
-    keyPassword,
-    clientKey,
-});
 
 export const SessionErrorCode = {
     Network: 0,
@@ -117,6 +108,7 @@ export class SessionPersistence {
                     sessionDbDto,
                     memSession.keyPassword,
                     memSession.clientKey,
+                    memSession.offlineKey,
                 )
             );
         }
@@ -154,12 +146,7 @@ export class SessionPersistence {
             });
         }
         try {
-            const clientKey = await importClientKey(json.ClientKey);
-            const keyPassword = await decryptKeyPassword(
-                clientKey,
-                sessionDbDto.data.payload,
-            );
-            return toSession(sessionDbDto, keyPassword, json.ClientKey);
+            return await decryptSession(sessionDbDto, json.ClientKey);
         } catch (error) {
             await this.#sessionDb.delete(sessionDbDto).catch(() => {});
             throw new SessionAuthError({
@@ -209,11 +196,17 @@ export class SessionPersistence {
     }
 
     /** Makes `sessionDto` the last used session, and keeps it in memory */
-    async setActiveSession({ localId, keyPassword, clientKey }: Session) {
+    async setActiveSession({
+        localId,
+        keyPassword,
+        clientKey,
+        offlineKey,
+    }: Session) {
         const memorySessionDto: TabSessionDto = {
             localId,
             keyPassword,
             clientKey,
+            offlineKey,
         };
         await Promise.all([
             this.#sessionDb.setLastUsed(localId, Date.now()),
@@ -262,6 +255,8 @@ export class SessionPersistence {
                 json,
             });
         }
+        const sessionDto: Session = { ...data, clientKey: serializedData };
+        const replaced = await this.#sessionDb.get(data.localId);
         const now = Date.now();
         const sessionDbDto: SessionDbDto = {
             data: {
@@ -272,15 +267,16 @@ export class SessionPersistence {
                 trusted: data.trusted,
                 accessTypeMask: data.accessTypeMask,
                 payload: await encryptKeyPassword(key, data.keyPassword),
+                ...(data.offlineKey && {
+                    offlineKey: await encryptOfflineKey(data.offlineKey, key),
+                }),
             },
             meta: {
                 persistedAt: now,
                 usedAt: now,
             },
         };
-        const replaced = await this.#sessionDb.get(data.localId);
         await this.#sessionDb.save(sessionDbDto);
-        const sessionDto: Session = { ...data, clientKey: serializedData };
         await this.setActiveSession(sessionDto);
         // Only now, so that it's still there if the new one can't be saved.
         // Even if it wasn't checked, e.g. offline: this app forgets it now.
@@ -307,6 +303,31 @@ export class SessionPersistence {
             return sessionDto;
         }
         throw new SessionAuthError({ code: SessionErrorCode.SessionNotFound });
+    }
+
+    /**
+     * Adds `offlineKey` to the saved `session`, keeping its UID and client
+     * key, e.g. when a fork brings one for the same session
+     */
+    async setOfflineKey(
+        session: Session,
+        offlineKey: OfflineKey,
+    ): Promise<Session> {
+        const sessionDbDto = await this.#sessionDb.get(session.localId);
+        if (sessionDbDto?.data.uid !== session.uid) {
+            return session;
+        }
+        await this.#sessionDb.save({
+            ...sessionDbDto,
+            data: {
+                ...sessionDbDto.data,
+                offlineKey: await encryptOfflineKey(
+                    offlineKey,
+                    await importClientKey(session.clientKey),
+                ),
+            },
+        });
+        return { ...session, offlineKey };
     }
 
     /**

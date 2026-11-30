@@ -107,6 +107,7 @@ function makeClient() {
         saveSession: vi.fn<SessionPersistence["saveSession"]>(),
         checkSession: vi.fn<SessionPersistence["checkSession"]>(),
         setActiveSession: vi.fn<SessionPersistence["setActiveSession"]>(),
+        setOfflineKey: vi.fn<SessionPersistence["setOfflineKey"]>(),
         revokeSession: vi.fn<SessionPersistence["revokeSession"]>(),
     };
     // No `iaas` cookie unless a test sets one
@@ -417,6 +418,25 @@ describe("handleCallback", () => {
             expect(authorizeClient.setForkCookies).not.toHaveBeenCalled();
             expect(sessionPersistence.saveSession).not.toHaveBeenCalled();
             expect(storage.size).toBe(0);
+        });
+
+        it("adds the fork's offline key to the session it keeps", async () => {
+            const existing = makeExisting();
+            const { sessionPersistence, fork, getSession } = setup(existing);
+            const offlineKey = { key: "offline-key", salt: "salt" };
+            fork.session.offlineKey = offlineKey;
+            const withOfflineKey = { ...existing, offlineKey };
+            sessionPersistence.setOfflineKey.mockResolvedValue(withOfflineKey);
+
+            expect(await getSession()).toBe(withOfflineKey);
+
+            expect(sessionPersistence.setOfflineKey).toHaveBeenCalledWith(
+                existing,
+                offlineKey,
+            );
+            expect(sessionPersistence.setActiveSession).toHaveBeenCalledWith(
+                withOfflineKey,
+            );
         });
 
         it.each([

@@ -118,10 +118,11 @@ export class SessionBootstrapClient {
     /**
      * The session to use for `fork`. A fork may land on a local id that
      * already has a session. If it's the same session as the fork's, it's
-     * kept, so that its UID and client key don't change, and the fork is
-     * revoked. Otherwise, e.g. another user's or one from before a password
-     * change, it's revoked and replaced. Either way, neither stays alive on the
-     * server once this app forgets it.
+     * kept, so that its UID and client key don't change, gaining the fork's
+     * offline key if that's new, and the fork is revoked. Otherwise, e.g.
+     * another user's or one from before a password change, it's revoked and
+     * replaced. Either way, neither stays alive on the server once this app
+     * forgets it.
      */
     async #adoptFork(fork: PulledFork): Promise<Session> {
         const existing = await this.#sessionPersistence.checkSession(
@@ -129,8 +130,16 @@ export class SessionBootstrapClient {
         );
         if (existing && isSameSession(existing, fork)) {
             await this.#authorizeClient.revokeFork(fork);
-            await this.#sessionPersistence.setActiveSession(existing);
-            return existing;
+            const { offlineKey } = fork.session;
+            const session =
+                offlineKey && offlineKey.key !== existing.offlineKey?.key
+                    ? await this.#sessionPersistence.setOfflineKey(
+                          existing,
+                          offlineKey,
+                      )
+                    : existing;
+            await this.#sessionPersistence.setActiveSession(session);
+            return session;
         }
         try {
             await this.#authorizeClient.setForkCookies(fork);

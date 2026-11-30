@@ -3,11 +3,13 @@
  * secure-session-storage.ts for how.
  */
 import { getItem, setItem, removeItem } from "./secure-session-storage.ts";
+import type { OfflineKey } from "./offline-key.ts";
 
 export interface TabSessionDto {
     localId: number;
     keyPassword: string;
     clientKey: string;
+    offlineKey?: OfflineKey;
 }
 interface Store {
     setItem: typeof setItem;
@@ -45,6 +47,7 @@ export class TabSessionCache {
                 localId: parsedValue.localId,
                 keyPassword: parsedValue.keyPassword,
                 clientKey: parsedValue.clientKey,
+                offlineKey: parsedValue.offlineKey,
             };
             if (localId !== undefined && result.localId !== localId) {
                 return undefined;

@@ -48,14 +48,15 @@ A call while one for the same URL, local id and email runs gets that call's resu
 
 ## Where state lives
 
-| State                                                          | Where                                   | Owner                                                               |
-| -------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
-| Saved sessions, the key password encrypted with the client key | IndexedDB `sessions`                    | `session/session-db.ts`                                             |
-| This tab's session, encrypted, with the key in `window.name`   | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
-| A requested fork's secret and the app's data                   | `sessionStorage` `authorize-state-*`    | `AuthorizeState` in `authorize/authorize-client.ts`                 |
-| The local ids account has signed in                            | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
-| The client key                                                 | The API (`/auth/v4/sessions/local/key`) | `session/session-persistence.ts`                                    |
-| The switcher list cache                                        | Memory, per `AccountSessionsClient`     | `account-sessions/account-sessions-client.ts`                       |
+| State                                                                 | Where                                   | Owner                                                               |
+| --------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| Saved sessions, the key password encrypted with the client key        | IndexedDB `sessions`                    | `session/session-db.ts`                                             |
+| The offline key, when a fork brings it, encrypted with the client key | IndexedDB `sessions`                    | `session/offline-key.ts`                                            |
+| This tab's session, encrypted, with the key in `window.name`          | `sessionStorage` `session`              | `session/tab-session-cache.ts`, `session/secure-session-storage.ts` |
+| A requested fork's secret and the app's data                          | `sessionStorage` `authorize-state-*`    | `AuthorizeState` in `authorize/authorize-client.ts`                 |
+| The local ids account has signed in                                   | The `iaas` cookie, which account writes | `account-sessions/account-sessions-cookie.ts`                       |
+| The client key                                                        | The API (`/auth/v4/sessions/local/key`) | `session/session-persistence.ts`                                    |
+| The switcher list cache                                               | Memory, per `AccountSessionsClient`     | `account-sessions/account-sessions-client.ts`                       |
 
 ## Rules
 

@@ -20,6 +20,7 @@ import {
     type PulledFork,
 } from "./authorize-client.ts";
 import { generateForkSecret } from "./fork-secret.ts";
+import { decryptForkPayload } from "./fork-payload-crypto.ts";
 import {
     captureRejection,
     FakeRequest,
@@ -422,6 +423,64 @@ describe("AuthorizeClient.pullFork access type", () => {
             accessToken: "access-token",
             refreshToken: "refresh-token",
         });
+    });
+});
+
+describe("AuthorizeClient offline key", () => {
+    const offlineKey = { key: "offline-key", salt: "salt" };
+    const makeClient = (offlineKey?: boolean) =>
+        new AuthorizeClient({
+            fetch: () =>
+                Promise.resolve(
+                    Response.json({
+                        Payload: "payload",
+                        LocalID: 3,
+                        UID: "uid",
+                        AccessToken: "access-token",
+                        RefreshToken: "refresh-token",
+                        UserID: "user-id",
+                        AccessType: 0,
+                    }),
+                ),
+            app: "proton-calendar",
+            accountUrl: new URL("https://account.proton.me"),
+            offlineKey,
+        });
+    const pullFork = (askedForIt: boolean) => {
+        vi.mocked(decryptForkPayload).mockResolvedValueOnce({
+            keyPassword: "key-password",
+            offlineKey,
+        });
+        return makeClient(askedForIt).pullFork(
+            new AuthorizeCallbackParameters({
+                state: "state-key",
+                selector: "selector",
+                key: new Uint8Array(32),
+                persistent: false,
+                trusted: false,
+                payloadVersion: 3,
+            }),
+        );
+    };
+
+    it("asks account for it only when the app wants it", () => {
+        expect(
+            makeClient(true)
+                .getAuthorizeLink({ type: "switch" })
+                .searchParams.get("pt"),
+        ).toBe("offline");
+        expect(
+            makeClient()
+                .getAuthorizeLink({ type: "switch" })
+                .searchParams.has("pt"),
+        ).toBe(false);
+    });
+
+    it("keeps the fork's offline key only when the app asked for it", async () => {
+        expect((await pullFork(true)).session.offlineKey).toEqual(offlineKey);
+        expect((await pullFork(false)).session).not.toHaveProperty(
+            "offlineKey",
+        );
     });
 });
 

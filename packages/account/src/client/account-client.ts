@@ -41,7 +41,7 @@ export class AccountClient {
         app,
         accountUrl,
         redirectUrl,
-    }: AuthorizeClientOptions & {
+    }: Omit<AuthorizeClientOptions, "offlineKey"> & {
         cookieStorage: CookieStorage;
         url: URL;
     }) {

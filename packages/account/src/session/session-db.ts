@@ -3,6 +3,7 @@ import {
     type SessionAccessTypeMask,
     selfAccessTypeMask,
 } from "./access-type.ts";
+import type { OfflineKeyDto } from "./offline-key.ts";
 
 interface DataDbDto {
     // Session data
@@ -14,6 +15,7 @@ interface DataDbDto {
     // User data
     userId: string;
     payload: Uint8Array<ArrayBuffer>; // Encrypted data
+    offlineKey?: OfflineKeyDto;
 }
 
 interface MetaDbDto {

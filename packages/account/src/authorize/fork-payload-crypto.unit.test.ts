@@ -18,17 +18,34 @@ const encryptPayload = async (key: CryptoKey, payload: unknown) =>
 
 describe("decryptForkPayload", () => {
     it.each([
-        ["default", { type: "default", keyPassword: "key-password" }],
         [
-            "offline",
+            "an offline payload's key password and offline key",
             {
                 type: "offline",
                 keyPassword: "key-password",
-                offlineKeyPassword: "offline-key-password",
+                offlineKeyPassword: "offline-key",
                 offlineKeySalt: "offline-key-salt",
             },
+            {
+                keyPassword: "key-password",
+                offlineKey: { key: "offline-key", salt: "offline-key-salt" },
+            },
         ],
-    ])("returns the key password of a %s payload", async (_, payload) => {
+        [
+            "a default payload's key password",
+            { type: "default", keyPassword: "key-password" },
+            { keyPassword: "key-password" },
+        ],
+        [
+            "only the key password of an offline payload without a salt",
+            {
+                type: "offline",
+                keyPassword: "key-password",
+                offlineKeyPassword: "offline-key",
+            },
+            { keyPassword: "key-password" },
+        ],
+    ])("returns %s", async (_, payload, expected) => {
         const key = await importKey(generateKey());
 
         expect(
@@ -37,7 +54,7 @@ describe("decryptForkPayload", () => {
                 await encryptPayload(key, payload),
                 3,
             ),
-        ).toMatchObject({ keyPassword: "key-password" });
+        ).toStrictEqual(expected);
     });
 
     it("returns an empty key password when the payload has none", async () => {

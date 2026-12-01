@@ -51,17 +51,17 @@
         "@types/bn.js": "^5.2.0",
         "@types/elliptic": "^6.4.18",
         "@types/sinon": "^22.0.2",
-        "@vitest/browser-playwright": "^5.1.0",
+        "@vitest/browser-playwright": "^5.1.2",
         "bn.js": "^5.2.5",
         "elliptic": "^6.6.1",
-        "eslint": "^10.15.0",
-        "oxlint": "^1.94.0",
-        "oxlint-tsgolint": "^7.0.2007",
+        "eslint": "^10.16.0",
+        "oxlint": "^1.95.0",
+        "oxlint-tsgolint": "^7.0.2009",
         "playwright": "^1.65.1",
         "sinon": "^22.1.0",
         "typescript": "^7.0.2",
-        "typescript-eslint": "^8.72.2",
-        "vitest": "^5.1.0",
+        "typescript-eslint": "^8.74.0",
+        "vitest": "^5.1.2",
         "web-streams-polyfill": "^4.5.1"
     }
 }

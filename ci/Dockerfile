@@ -2,13 +2,14 @@
 # packages the crypto browser tests need already installed. The ci-image job tags it with a
 # hash of this file, the files it copies and the Playwright version in pnpm-lock.yaml, so
 # changing any of them builds a new image.
-FROM harbor.protontech.ch/docker.io/library/node:24.22.1-slim
+FROM harbor.protontech.ch/docker.io/library/node:26.13.1-slim
 
 ARG PLAYWRIGHT_VERSION
 
 # The slim image has no CA certificates, which apt needs to reach the https mirror until it
-# has installed ca-certificates itself.
-COPY --from=harbor.protontech.ch/docker.io/library/node:24.22.1 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# has installed ca-certificates itself. apt uses OpenSSL, so put the bundle at OpenSSL's
+# default CA file. Installing the openssl package replaces it with its usual symlink.
+COPY --from=harbor.protontech.ch/docker.io/library/node:26.13.1 /etc/ssl/certs/ca-certificates.crt /usr/lib/ssl/cert.pem
 
 # npx reads the registry from the .npmrc in its working directory.
 WORKDIR /tmp/playwright

@@ -1,6 +1,6 @@
 {
     "name": "@protontech/account",
-    "version": "5.0.0",
+    "version": "6.0.0",
     "description": "Gets a signed-in Proton session for a web app: signs in through account, keeps the session for reloads, and lists the other signed-in accounts",
     "keywords": [],
     "repository": {

@@ -181,7 +181,7 @@ describe("Structured headers", function() {
                 {
                     name: "",
                     email:
-            "\u30b1\u30c4\u30a1\u30eb\u30b3\u30a2\u30c8\u30eb@\u4f8b.invalid",
+                        "\u30b1\u30c4\u30a1\u30eb\u30b3\u30a2\u30c8\u30eb@\u4f8b.invalid",
                 },
             ],
         ],

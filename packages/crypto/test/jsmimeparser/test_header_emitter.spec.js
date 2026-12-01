@@ -475,8 +475,8 @@ describe("headeremitter", function() {
                 [
                     {
                         email:
-              "supercalifragilisticexpialidocious@" +
-              "the.longest.domain.name.in.the.world.invalid",
+                            "supercalifragilisticexpialidocious@" +
+                            "the.longest.domain.name.in.the.world.invalid",
                     },
                 ],
                 "supercalifragilisticexpialidocious\r\n" +
@@ -486,9 +486,9 @@ describe("headeremitter", function() {
                 [
                     {
                         name:
-              "Lopadotemachoselachogaleokranioleipsanodrimhypotrimmatosilphi" +
-              "paraomelitokatakechymenokichlepikossyphophattoperisteralektryonoptek" +
-              "ephalliokigklopeleiolagoiosiraiobaphetraganopterygon",
+                            "Lopadotemachoselachogaleokranioleipsanodrimhypotrimmatosilphi" +
+                            "paraomelitokatakechymenokichlepikossyphophattoperisteralektryonoptek" +
+                            "ephalliokigklopeleiolagoiosiraiobaphetraganopterygon",
                         email: "a@b.c",
                     },
                 ],

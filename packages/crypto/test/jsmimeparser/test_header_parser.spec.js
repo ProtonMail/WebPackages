@@ -352,7 +352,7 @@ describe("headerparser", function() {
                     {
                         name: "Nat Ex",
                         email:
-              '"{admin@example.com|stocks@example.com|stockmarket@example.com|trades@example.com|money@example.com|broker@example.com|deals@example.com|offers@example.com|news@example.com|binary@example.com|forex@example.com|marketing@example.com|mail@example.com|inboxdeals@example.com|packages"@example.com',
+                            '"{admin@example.com|stocks@example.com|stockmarket@example.com|trades@example.com|money@example.com|broker@example.com|deals@example.com|offers@example.com|news@example.com|binary@example.com|forex@example.com|marketing@example.com|mail@example.com|inboxdeals@example.com|packages"@example.com',
                     },
                 ],
             ],
@@ -469,8 +469,8 @@ describe("headerparser", function() {
                     {
                         name: "foo",
                         email:
-              "ghj@veryveryveryverylongveryveryveryveryinvali" +
-              "daddress.invalid",
+                            "ghj@veryveryveryverylongveryveryveryveryinvali" +
+                            "daddress.invalid",
                     },
                 ],
             ],
@@ -787,7 +787,7 @@ describe("headerparser", function() {
                 [
                     {
                         name:
-              "Jazzy Fern\u00E1ndez Nunoz jazzy.f.nunoz@example.com [BCN-FC]",
+                            "Jazzy Fern\u00E1ndez Nunoz jazzy.f.nunoz@example.com [BCN-FC]",
                         email: "Barcelona-Freecycle-noreply@yahoogroups.com",
                     },
                 ],
@@ -798,7 +798,7 @@ describe("headerparser", function() {
                 [
                     {
                         name:
-              "Miriam Bernab\u00E9 Perell\u00F3 miriam@example.com [BCN-FC]",
+                            "Miriam Bernab\u00E9 Perell\u00F3 miriam@example.com [BCN-FC]",
                         email: "Barcelona-Freecycle-noreply@yahoogroups.com",
                     },
                 ],
@@ -839,7 +839,7 @@ describe("headerparser", function() {
                 [
                     {
                         name:
-              '"Claudia Röhschicht" Claudia_Roehschicht@web.de [freecycle-berlin]',
+                            '"Claudia Röhschicht" Claudia_Roehschicht@web.de [freecycle-berlin]',
                         email: "freecycle-berlin-noreply@yahoogroups.de",
                     },
                 ],

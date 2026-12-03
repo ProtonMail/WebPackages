@@ -29,7 +29,7 @@
     "sort-package-json": "^4.1.0",
     "typescript": "^7.0.2"
   },
-  "packageManager": "pnpm@12.24.0",
+  "packageManager": "pnpm@12.25.1",
   "engines": {
     "node": "^26.13.1"
   },

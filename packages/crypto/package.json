@@ -55,7 +55,7 @@
         "bn.js": "^5.2.5",
         "elliptic": "^6.6.1",
         "eslint": "^10.16.0",
-        "oxlint": "^1.95.0",
+        "oxlint": "^1.96.0",
         "oxlint-tsgolint": "^7.0.2009",
         "playwright": "^1.65.1",
         "sinon": "^22.1.0",

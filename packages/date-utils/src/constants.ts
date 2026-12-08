@@ -1,1 +1,4 @@
 export const UTC_TIMEZONE = "UTC";
+
+/** Milliseconds in a day of 24 hours. Not the length of a calendar day across a DST change. */
+export const MS_PER_DAY = 24 * 60 * 60 * 1000;

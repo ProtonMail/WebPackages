@@ -1,5 +1,11 @@
 # @protontech/date-utils
 
+## 0.1.10
+
+### Patch Changes
+
+- 2f86c93: Add `MS_PER_DAY` to `constants.ts`, and `addDays`, `previousDay` and `dayNumber` to `calendarDay.ts`. They do calendar-day arithmetic on a plain `{ year, month, day }` (`month` is 1 to 12), with no time zone involved.
+
 ## 0.1.9
 
 ### Patch Changes

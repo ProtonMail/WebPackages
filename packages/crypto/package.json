@@ -57,7 +57,7 @@
         "eslint": "^10.16.0",
         "oxlint": "^1.96.0",
         "oxlint-tsgolint": "^7.0.2009",
-        "playwright": "^1.65.1",
+        "playwright": "^1.65.2",
         "sinon": "^22.1.0",
         "typescript": "^7.0.2",
         "typescript-eslint": "^8.74.0",

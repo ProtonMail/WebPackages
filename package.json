@@ -23,9 +23,9 @@
     "changesets-gitlab": "^0.17.2",
     "dependency-cruiser": "^18.9.0",
     "husky": "^9.1.7",
-    "knip": "^6.49.0",
-    "lint-staged": "^17.6.3",
-    "prettier": "^3.10.1",
+    "knip": "^6.53.0",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
     "sort-package-json": "^4.1.0",
     "typescript": "^7.0.2"
   },

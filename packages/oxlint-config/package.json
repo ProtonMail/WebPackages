@@ -20,7 +20,7 @@
         "@protontech/prettier-config": "workspace:*",
         "@protontech/typescript-config": "workspace:*",
         "oxlint": "^1.96.0",
-        "prettier": "^3.10.1",
+        "prettier": "^3.10.2",
         "typescript": "^7.0.2"
     },
     "peerDependencies": {

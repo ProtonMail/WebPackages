@@ -19,7 +19,7 @@
     },
     "devDependencies": {
         "@protontech/prettier-config": "workspace:*",
-        "prettier": "^3.10.1",
+        "prettier": "^3.10.2",
         "typescript": "^7.0.2"
     }
 }

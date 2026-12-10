@@ -15,9 +15,7 @@ export const SHA512 = async (data: Uint8Array<ArrayBuffer>) => {
  * It's exposed because it's required for old auth versions.
  */
 export const unsafeMD5 = async (data: Uint8Array<ArrayBuffer>) =>
-    import("@noble/hashes/legacy.js").then(
-        ({ md5 }) => md5(data) as Uint8Array<ArrayBuffer>,
-    );
+    import("@noble/hashes/legacy.js").then(({ md5 }) => md5(data));
 
 /**
  * SHA1 is an unsafe hash function. It should not be used for cryptographic purposes.
@@ -38,7 +36,7 @@ export async function unsafeSHA1(
     while (true) {
         const { done, value } = await inputReader.read();
         if (done) {
-            return hashInstance.digest() as Uint8Array<ArrayBuffer>;
+            return hashInstance.digest();
         }
         hashInstance.update(value);
     }

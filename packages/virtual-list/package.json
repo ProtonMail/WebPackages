@@ -25,7 +25,7 @@
         "typecheck": "tsc -b"
     },
     "dependencies": {
-        "@tanstack/react-virtual": "^3.14.31"
+        "@tanstack/react-virtual": "^3.14.32"
     },
     "devDependencies": {
         "@protontech/eslint-plugin-enforce-uint8array-arraybuffer": "workspace:*",
@@ -37,7 +37,7 @@
         "happy-dom": "^21.0.4",
         "oxlint": "^1.96.0",
         "oxlint-tsgolint": "^7.0.2009",
-        "prettier": "^3.10.1",
+        "prettier": "^3.10.2",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "typescript": "^7.0.2",

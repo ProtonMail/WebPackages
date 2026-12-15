@@ -1,5 +1,11 @@
 # @protontech/date-utils
 
+## 0.1.11
+
+### Patch Changes
+
+- 91f8ecd: `getLocalizedMonthNames` takes an optional second argument, `Intl.DateTimeFormatOptions`, to choose the month format, for example `{ month: "short" }`. It still returns long names by default.
+
 ## 0.1.10
 
 ### Patch Changes

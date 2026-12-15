@@ -40,5 +40,24 @@ describe("monthNames", () => {
                 "décembre",
             ]);
         });
+
+        it("returns short names with the month option", () => {
+            const months = getLocalizedMonthNames("en", { month: "short" });
+
+            expect(months).toStrictEqual([
+                "Jan",
+                "Feb",
+                "Mar",
+                "Apr",
+                "May",
+                "Jun",
+                "Jul",
+                "Aug",
+                "Sep",
+                "Oct",
+                "Nov",
+                "Dec",
+            ]);
+        });
     });
 });

@@ -25,7 +25,7 @@
         "typecheck": "tsc -b"
     },
     "dependencies": {
-        "@tanstack/react-virtual": "^3.14.32"
+        "@tanstack/react-virtual": "^3.15.3"
     },
     "devDependencies": {
         "@protontech/eslint-plugin-enforce-uint8array-arraybuffer": "workspace:*",
@@ -33,14 +33,14 @@
         "@protontech/prettier-config": "workspace:*",
         "@protontech/typescript-config": "workspace:*",
         "@testing-library/react": "^16.3.3",
-        "@types/react": "^19.3.3",
+        "@types/react": "^19.3.4",
         "happy-dom": "^21.0.4",
-        "oxlint": "^1.96.0",
-        "oxlint-tsgolint": "^7.0.2009",
-        "prettier": "^3.10.2",
+        "oxlint": "^1.98.0",
+        "oxlint-tsgolint": "^7.1.2000",
+        "prettier": "^3.10.3",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "typescript": "^7.0.2",
+        "typescript": "^7.1.2",
         "vitest": "^5.1.2"
     },
     "peerDependencies": {

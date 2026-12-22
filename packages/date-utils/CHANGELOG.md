@@ -1,5 +1,11 @@
 # @protontech/date-utils
 
+## 0.1.12
+
+### Patch Changes
+
+- 9e495b6: Add `MINUTES_PER_DAY` and `MS_PER_MINUTE` to `constants`; `parseDayKey`, `toDayKey`, `addDaysToDayKey` and `daysBetweenDayKeys` in a new `dayKey` module, to work on days written `YYYY-MM-DD`; and `toWallMinutes`, `fromWallMinutes` and `getStartOfZonedDay` in `timezone`, to work on the wall clock of a time zone in minutes.
+
 ## 0.1.11
 
 ### Patch Changes

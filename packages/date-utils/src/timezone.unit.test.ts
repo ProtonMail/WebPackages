@@ -6,10 +6,12 @@ import {
     dateFromZonedParts,
     deviceTodayAsUTCMidnight,
     formatUtcOffsetMinutes,
+    fromWallMinutes,
     getGMTOffset,
     getHourInTimezone,
     getMinutesSinceMidnightInTimezone,
     getSlotDateFromTime,
+    getStartOfZonedDay,
     getTimezoneCity,
     getTimezoneOffsetFromUtcMinutes,
     getTimezoneShortLabel,
@@ -21,6 +23,7 @@ import {
     isToday,
     toDeviceLocalDay,
     toDeviceLocalMidnight,
+    toWallMinutes,
 } from "./timezone";
 
 describe("timezone helpers", () => {
@@ -819,6 +822,173 @@ describe("timezone helpers", () => {
             const date = new Date(Date.UTC(2026, 11, 31, 23, 30));
             expect(getYearInZone(date, "UTC")).toBe(2026);
             expect(getYearInZone(date, "Europe/Zurich")).toBe(2027);
+        });
+    });
+
+    describe("wall minutes", () => {
+        const minutesOf = (dayKey: string, minutes = 0) =>
+            Date.parse(`${dayKey}T00:00:00Z`) / 60_000 + minutes;
+        const at = (dayKey: string, minutes: number, timeZone: string) =>
+            fromWallMinutes(
+                minutesOf(dayKey, minutes),
+                "en-US",
+                timeZone,
+            ).toISOString();
+
+        describe("toWallMinutes", () => {
+            it("reads the wall clock of the zone as if it were UTC", () => {
+                const date = new Date("2027-02-09T09:00:00Z");
+                expect(toWallMinutes(date, "en-US", "UTC")).toBe(
+                    minutesOf("2027-02-09", 540),
+                );
+                expect(toWallMinutes(date, "en-US", "Europe/Zurich")).toBe(
+                    minutesOf("2027-02-09", 600),
+                );
+                expect(toWallMinutes(date, "en-US", "Asia/Kolkata")).toBe(
+                    minutesOf("2027-02-09", 870),
+                );
+            });
+
+            it("is on the next day when the zone is ahead", () => {
+                expect(
+                    toWallMinutes(
+                        new Date("2027-02-08T11:30:00Z"),
+                        "en-US",
+                        "Pacific/Auckland",
+                    ),
+                ).toBe(minutesOf("2027-02-09", 30));
+            });
+
+            it("is the same for a Latin locale and one with another calendar", () => {
+                const date = new Date("2027-02-09T09:00:00Z");
+                // th-TH defaults to the Buddhist calendar (year 2570).
+                expect(toWallMinutes(date, "en-US", "UTC")).toBe(
+                    toWallMinutes(date, "th-TH", "UTC"),
+                );
+            });
+        });
+
+        describe("fromWallMinutes", () => {
+            it("reads the wall clock of the zone", () => {
+                expect(at("2027-02-09", 600, "UTC")).toBe(
+                    "2027-02-09T10:00:00.000Z",
+                );
+                expect(at("2027-02-09", 600, "Europe/Zurich")).toBe(
+                    "2027-02-09T09:00:00.000Z",
+                );
+                expect(at("2027-02-09", 600, "America/Los_Angeles")).toBe(
+                    "2027-02-09T18:00:00.000Z",
+                );
+                expect(at("2027-02-09", 600, "Asia/Kolkata")).toBe(
+                    "2027-02-09T04:30:00.000Z",
+                );
+            });
+
+            it("rolls over to the next day", () => {
+                expect(at("2027-02-09", 1440, "UTC")).toBe(
+                    "2027-02-10T00:00:00.000Z",
+                );
+                expect(at("2027-12-31", 1440, "Europe/Zurich")).toBe(
+                    "2027-12-31T23:00:00.000Z",
+                );
+            });
+
+            it("round-trips with toWallMinutes", () => {
+                const date = new Date("2027-02-09T09:15:00Z");
+                expect(
+                    fromWallMinutes(
+                        toWallMinutes(date, "en-US", "Asia/Kolkata"),
+                        "en-US",
+                        "Asia/Kolkata",
+                    ),
+                ).toEqual(date);
+            });
+
+            describe("daylight saving time", () => {
+                // Europe/Zurich, 2027-03-28: 02:00 CET becomes 03:00 CEST.
+                it("uses the winter offset before the change in spring and the summer offset after it", () => {
+                    expect(at("2027-03-28", 90, "Europe/Zurich")).toBe(
+                        "2027-03-28T00:30:00.000Z",
+                    );
+                    expect(at("2027-03-28", 180, "Europe/Zurich")).toBe(
+                        "2027-03-28T01:00:00.000Z",
+                    );
+                });
+
+                it("puts a time skipped in spring after the gap in zones east of UTC", () => {
+                    const skipped = fromWallMinutes(
+                        minutesOf("2027-03-28", 150),
+                        "en-US",
+                        "Europe/Zurich",
+                    ).getTime();
+                    const after = fromWallMinutes(
+                        minutesOf("2027-03-28", 180),
+                        "en-US",
+                        "Europe/Zurich",
+                    ).getTime();
+                    expect(skipped).toBeGreaterThanOrEqual(after);
+                    expect(skipped).toBeLessThanOrEqual(after + 30 * 60_000);
+                });
+
+                it("ends the short day of the spring change at the right instant", () => {
+                    expect(at("2027-03-28", 1440, "Europe/Zurich")).toBe(
+                        "2027-03-28T22:00:00.000Z",
+                    );
+                });
+
+                it("takes the second of a time repeated in autumn", () => {
+                    // 2027-10-31: 03:00 CEST becomes 02:00 CET, so 02:30 exists twice.
+                    expect(at("2027-10-31", 150, "Europe/Zurich")).toBe(
+                        "2027-10-31T01:30:00.000Z",
+                    );
+                });
+            });
+        });
+
+        describe("getStartOfZonedDay", () => {
+            const start = (dayKey: string, timeZone: string, step = 30) =>
+                getStartOfZonedDay(
+                    dayKey,
+                    "en-US",
+                    timeZone,
+                    step,
+                ).toISOString();
+
+            it("throws when the step is not positive", () => {
+                for (const step of [0, -30, NaN]) {
+                    expect(() =>
+                        start("2026-09-06", "America/Santiago", step),
+                    ).toThrow(RangeError);
+                }
+            });
+
+            it("is midnight of the day in the zone", () => {
+                expect(start("2027-02-09", "UTC")).toBe(
+                    "2027-02-09T00:00:00.000Z",
+                );
+                expect(start("2027-02-09", "Europe/Zurich")).toBe(
+                    "2027-02-08T23:00:00.000Z",
+                );
+            });
+
+            it("starts the day with no midnight when the clocks have jumped", () => {
+                // Santiago, 2026-09-06: 00:00 becomes 01:00.
+                expect(start("2026-09-06", "America/Santiago")).toBe(
+                    "2026-09-06T04:00:00.000Z",
+                );
+                expect(start("2026-09-07", "America/Santiago")).toBe(
+                    "2026-09-07T03:00:00.000Z",
+                );
+            });
+
+            it("finds the same start with another step, also past 3 hours of steps", () => {
+                expect(start("2026-09-06", "America/Santiago", 15)).toBe(
+                    "2026-09-06T04:00:00.000Z",
+                );
+                expect(start("2026-09-06", "America/Santiago", 60)).toBe(
+                    "2026-09-06T04:00:00.000Z",
+                );
+            });
         });
     });
 });

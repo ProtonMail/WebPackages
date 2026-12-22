@@ -4,6 +4,7 @@ import {
     getDateTimeFormatter,
     toZonedDateString,
 } from "./formatDate.ts";
+import { MS_PER_MINUTE } from "./constants.ts";
 
 /**
  * Returns the timezone offset in a GTM formatted string
@@ -102,7 +103,9 @@ interface ZonedParts {
 }
 
 // `numberingSystem: "latn"` forces Latin digits so the numeric parts
-// stay parseable regardless of the runtime's default locale.
+// stay parseable regardless of the runtime's default locale, and
+// `calendar: "gregory"` keeps the year Gregorian for locales whose default
+// calendar differs (e.g. `th-TH` is Buddhist, which would give 2569).
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 const partsFormatter = (locale: string, timeZone: string) => {
     const key = `${locale}|${timeZone}`;
@@ -112,6 +115,7 @@ const partsFormatter = (locale: string, timeZone: string) => {
             locale,
             timeZone,
             numberingSystem: "latn",
+            calendar: "gregory",
             year: "numeric",
             month: "numeric",
             day: "numeric",
@@ -440,3 +444,82 @@ export const getYearInZone = (date: Date | number, timeZone: string): number =>
             .formatToParts(date)
             .find((part) => part.type === "year")?.value,
     );
+
+/**
+ * The wall clock of `timeZone` at `date`, read as if it were UTC, in minutes
+ * since 1970-01-01. Subtracting two of them gives a distance on the wall
+ * clock, which ignores clock changes.
+ */
+export const toWallMinutes = (
+    date: Date,
+    locale: string,
+    timeZone: string,
+): number => {
+    const { year, month, day, hours, minutes } = getZonedParts(
+        date,
+        locale,
+        timeZone,
+    );
+    return Date.UTC(year, month - 1, day, hours, minutes) / MS_PER_MINUTE;
+};
+
+/**
+ * The instant whose wall clock in `timeZone` is `wallMinutes` (see
+ * `toWallMinutes`). Rolls over days, so 1440 minutes after a midnight is the
+ * next midnight. A time skipped by a clock change and a time repeated by one
+ * resolve as in `dateFromZonedParts`.
+ */
+export const fromWallMinutes = (
+    wallMinutes: number,
+    locale: string,
+    timeZone: string,
+): Date => {
+    const wall = new Date(wallMinutes * MS_PER_MINUTE);
+    return dateFromZonedParts(
+        wall.getUTCFullYear(),
+        wall.getUTCMonth() + 1,
+        wall.getUTCDate(),
+        wall.getUTCHours(),
+        wall.getUTCMinutes(),
+        locale,
+        timeZone,
+    );
+};
+
+/** The longest jump of the clocks over midnight that `getStartOfZonedDay` looks for. */
+const MAX_MIDNIGHT_GAP_MINUTES = 180;
+
+/**
+ * The first instant of the day `dayKey` (`YYYY-MM-DD`) in `timeZone`. It is
+ * midnight, except where the clocks skip midnight: the day then starts when
+ * they have jumped. Looked for every `stepMinutes` after midnight, up to
+ * `MAX_MIDNIGHT_GAP_MINUTES`: a jump that is not a multiple of `stepMinutes`
+ * gives a start up to a step too late.
+ */
+export const getStartOfZonedDay = (
+    dayKey: string,
+    locale: string,
+    timeZone: string,
+    stepMinutes: number,
+): Date => {
+    if (!(stepMinutes > 0)) {
+        throw new RangeError(
+            `stepMinutes must be positive, got ${stepMinutes}`,
+        );
+    }
+    const dayStart = Date.parse(`${dayKey}T00:00:00Z`) / MS_PER_MINUTE;
+    const midnight = fromWallMinutes(dayStart, locale, timeZone);
+    for (
+        let elapsed = 0;
+        elapsed <= MAX_MIDNIGHT_GAP_MINUTES;
+        elapsed += stepMinutes
+    ) {
+        const candidate = new Date(
+            midnight.getTime() + elapsed * MS_PER_MINUTE,
+        );
+        if (toWallMinutes(candidate, locale, timeZone) >= dayStart) {
+            return candidate;
+        }
+    }
+    return midnight;
+};
